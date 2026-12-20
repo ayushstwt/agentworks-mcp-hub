@@ -1,5 +1,26 @@
 # AgentWorks MCP Hub
 
+A self-hosted control plane for AI agents. It sits between your agents and the tools they use, so you decide what an agent is allowed to do.
+
+## Why
+
+An AI agent that can send emails, change spreadsheets or create invoices is useful, but also risky. A wrong answer or a prompt-injection attack can turn into a wrong action. Most teams write permissions, logging and safety checks from scratch, or skip them.
+
+MCP Hub gives you one place to handle that:
+
+- **Register tools.** Connect MCP servers (yours or community ones) and the hub discovers their tools.
+- **Control access.** Each agent sees only the tools you allowlist. Every tool has a risk level, and a tool whose definition changes later is automatically pulled back for review.
+- **Keep a trace.** Every run records which tool was called, with which input, and what came back, with secrets redacted.
+- **Approve risky actions** *(planned, Phase 3).* Sensitive tools pause the agent until a person approves the exact action.
+
+## Who it is for
+
+Small businesses that want AI to do real work without losing control of money or customer communication, and developers who do not want to rebuild permissions and audit trails for every agent. Everything runs on your own server, so your data and API keys stay with you.
+
+## Status
+
+Backend API only. Registry, agents with tool allowlists, and traced runs work today. The approval flow, run analytics and a web UI are on the roadmap below.
+
 The backend of an open-source, self-hosted control plane for AI agents. It registers MCP servers, keeps a catalog of the
 tools they offer, and runs agents that may use selected tools. Every run leaves a trace. Human approval of risky tool
 calls comes in a later phase.
