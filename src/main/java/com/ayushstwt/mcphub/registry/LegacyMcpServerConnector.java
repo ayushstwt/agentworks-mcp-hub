@@ -3,14 +3,17 @@ package com.ayushstwt.mcphub.registry;
 import java.net.ConnectException;
 import java.net.http.HttpClient;
 import java.net.http.HttpTimeoutException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.stream.Collectors;
 
 import com.ayushstwt.mcphub.config.McpHubProperties;
 import com.ayushstwt.mcphub.constants.ErrorMessages;
@@ -25,6 +28,7 @@ import io.modelcontextprotocol.client.transport.McpHttpClientTransportAuthorizat
 import io.modelcontextprotocol.spec.McpSchema;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.stereotype.Component;
 
@@ -38,6 +42,9 @@ public class LegacyMcpServerConnector implements McpServerConnector {
 
 	private static final String REDACTED = "[redacted]";
 
+	/** Less than the 10 seconds the SDK waits for a session to close. */
+	private static final Duration MAX_CLOSE_TIME = Duration.ofSeconds(5);
+
 	private final McpHubProperties properties;
 
 	private final UrlGuard urlGuard;
@@ -48,11 +55,10 @@ public class LegacyMcpServerConnector implements McpServerConnector {
 	public DiscoveryResult discover(McpServer server) {
 		String secret;
 		try {
-			secret = server.getAuthSecretEncrypted() == null ? null
-					: secretCipher.decrypt(server.getAuthSecretEncrypted());
+			secret = secretOf(server);
 		}
-		catch (IllegalStateException ex) {
-			return DiscoveryResult.unreachable(Problem.SECRET_UNREADABLE);
+		catch (McpConnectionException ex) {
+			return DiscoveryResult.unreachable(ex.getProblem());
 		}
 		Discovery discovery = new Discovery(server, secret);
 		Thread worker = Thread.ofVirtual().name("mcp-discovery-" + server.getId()).start(discovery);
@@ -73,8 +79,34 @@ public class LegacyMcpServerConnector implements McpServerConnector {
 		}
 	}
 
+	@Override
+	public McpSession open(McpServer server) {
+		String secret = secretOf(server);
+		McpSyncClient client = createClient(server, secret);
+		try {
+			client.initialize();
+			return new Session(server, secret, client);
+		}
+		catch (RuntimeException ex) {
+			close(client, server);
+			throw new McpConnectionException(problemOf(ex));
+		}
+	}
+
+	private String secretOf(McpServer server) {
+		try {
+			return server.getAuthSecretEncrypted() == null ? null
+					: secretCipher.decrypt(server.getAuthSecretEncrypted());
+		}
+		catch (IllegalStateException ex) {
+			throw new McpConnectionException(Problem.SECRET_UNREADABLE);
+		}
+	}
+
 	private McpSyncClient createClient(McpServer server, String secret) {
 		McpHubProperties.Registry registry = properties.registry();
+		Duration closeTimeout = registry.readTimeout().compareTo(MAX_CLOSE_TIME) < 0 ? registry.readTimeout()
+				: MAX_CLOSE_TIME;
 		HttpClientStreamableHttpTransport transport = HttpClientStreamableHttpTransport.builder(server.getBaseUrl())
 			.endpoint(server.getEndpointPath())
 			.customizeClient(
@@ -86,6 +118,10 @@ public class LegacyMcpServerConnector implements McpServerConnector {
 				urlGuard.check(uri.getHost());
 				if (secret != null) {
 					request.setHeader(server.getAuthHeaderName(), secret);
+				}
+				if ("DELETE".equals(method)) {
+					// Without an answer to this the SDK would never release the connections of the session.
+					request.timeout(closeTimeout);
 				}
 			})
 			.build();
@@ -112,6 +148,74 @@ public class LegacyMcpServerConnector implements McpServerConnector {
 			}
 		}
 		return Problem.INVALID_RESPONSE;
+	}
+
+	private static void close(McpSyncClient client, McpServer server) {
+		if (client == null) {
+			return;
+		}
+		// After a timeout this thread is interrupted, which would also stop the closing.
+		Thread.interrupted();
+		try {
+			if (!client.closeGracefully()) {
+				log.warn("MCP client for server {} did not close in time", server.getId());
+				client.close();
+			}
+		}
+		catch (RuntimeException ex) {
+			log.warn("MCP client for server {} did not close cleanly: {}", server.getId(),
+					ex.getClass().getSimpleName());
+			client.close();
+		}
+	}
+
+	/** Keeps the client open for the tool calls of one run. */
+	@RequiredArgsConstructor
+	private final class Session implements McpSession {
+
+		private final McpServer server;
+
+		private final String secret;
+
+		private final McpSyncClient client;
+
+		@Override
+		public DiscoveryResult readTools() {
+			Discovery discovery = new Discovery(server, secret);
+			discovery.markReachable();
+			try {
+				return discovery.stoppedBy(discovery.readTools(client));
+			}
+			catch (RuntimeException ex) {
+				throw new McpConnectionException(problemOf(ex));
+			}
+		}
+
+		@Override
+		public ToolResult callTool(String name, Map<String, Object> arguments) {
+			McpSchema.CallToolResult result = client
+				.callTool(McpSchema.CallToolRequest.builder(name).arguments(arguments).build());
+			return new ToolResult(Boolean.TRUE.equals(result.isError()), textOf(result));
+		}
+
+		@Override
+		public void close() {
+			LegacyMcpServerConnector.close(client, server);
+		}
+
+		private static String textOf(McpSchema.CallToolResult result) {
+			if (result.content().isEmpty() && result.structuredContent() != null) {
+				return JsonMapper.shared().writeValueAsString(result.structuredContent());
+			}
+			return result.content().stream().map(content -> switch (content) {
+				case McpSchema.TextContent text -> Objects.toString(text.text(), "");
+				case McpSchema.EmbeddedResource embedded
+						when embedded.resource() instanceof McpSchema.TextResourceContents text ->
+					Objects.toString(text.text(), "");
+				default -> "[content that is not text was left out]";
+			}).collect(Collectors.joining("\n"));
+		}
+
 	}
 
 	/** One connection. Keeps what was read so far, so that a timeout does not lose it. */
@@ -147,25 +251,7 @@ public class LegacyMcpServerConnector implements McpServerConnector {
 			finally {
 				// Has no effect unless an Error got here.
 				result.completeExceptionally(new IllegalStateException("Discovery ended without a result"));
-				close(client);
-			}
-		}
-
-		private void close(McpSyncClient client) {
-			if (client == null) {
-				return;
-			}
-			// After a timeout this thread is interrupted, which would also stop the closing.
-			Thread.interrupted();
-			try {
-				if (!client.closeGracefully()) {
-					client.close();
-				}
-			}
-			catch (RuntimeException ex) {
-				log.warn("MCP client for server {} did not close cleanly: {}", server.getId(),
-						ex.getClass().getSimpleName());
-				client.close();
+				close(client, server);
 			}
 		}
 
@@ -221,8 +307,9 @@ public class LegacyMcpServerConnector implements McpServerConnector {
 			String description = clean(tool.description());
 			String shortened = shorten(description, properties.registry().maxDescriptionLength());
 			boolean truncated = description != null && shortened.length() < description.length();
-			return new DiscoveredTool(name, shorten(clean(tool.title()), MAX_NAME_LENGTH), shortened, truncated,
-					tool.inputSchema() == null ? Map.of() : cleanMap(tool.inputSchema()));
+			Map<String, Object> schema = tool.inputSchema() == null ? Map.of() : cleanMap(tool.inputSchema());
+			return new DiscoveredTool(name, shorten(clean(tool.title()), MAX_NAME_LENGTH), shortened, truncated, schema,
+					ToolDefinitionHash.of(description, schema, tool.annotations()));
 		}
 
 		/**

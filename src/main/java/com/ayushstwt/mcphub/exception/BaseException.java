@@ -12,7 +12,7 @@ public abstract class BaseException extends RuntimeException {
 
 	private final ErrorMessages errorMessage;
 
-	/** Field errors, or null if there are none. */
+	/** Details per field or item, or null if there are none. */
 	private final transient List<ApiError> errors;
 
 	protected BaseException(ErrorMessages errorMessage, Object... args) {
@@ -21,9 +21,9 @@ public abstract class BaseException extends RuntimeException {
 		this.errors = null;
 	}
 
-	protected BaseException(List<ApiError> errors) {
-		super(ErrorMessages.E005.getMessage());
-		this.errorMessage = ErrorMessages.E005;
+	protected BaseException(ErrorMessages errorMessage, List<ApiError> errors) {
+		super(errorMessage.getMessage());
+		this.errorMessage = errorMessage;
 		this.errors = errors;
 	}
 

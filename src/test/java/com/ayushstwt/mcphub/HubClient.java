@@ -62,6 +62,10 @@ class HubClient {
 		}
 	}
 
+	HttpResponse<String> put(String path, String body) {
+		return send("PUT", path, body, HubTest.ADMIN_KEY);
+	}
+
 	List<String> bodies() {
 		return bodies;
 	}

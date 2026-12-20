@@ -21,13 +21,21 @@ import org.springframework.context.annotation.Import;
 		"mcphub.admin-api-key=" + HubTest.ADMIN_KEY, "mcphub.secret-key=" + HubTest.SECRET_KEY,
 		"mcphub.docs.public=false", "mcphub.cors.allowed-origins=",
 		"mcphub.registry.strict=false", "mcphub.registry.allowed-hosts=127.0.0.1",
-		"mcphub.registry.connect-timeout=2s", "mcphub.registry.read-timeout=3s",
-		"mcphub.registry.discovery-timeout=5s", "mcphub.registry.max-tool-pages=3",
+		"mcphub.registry.connect-timeout=5s", "mcphub.registry.read-timeout=10s",
+		"mcphub.registry.discovery-timeout=15s", "mcphub.registry.max-tool-pages=3",
 		"mcphub.registry.max-tools-per-server=10", "mcphub.registry.max-response-size=1MB",
-		"mcphub.registry.max-description-length=200" })
+		"mcphub.registry.max-description-length=200",
+		"mcphub.runs.max-steps=5", "mcphub.runs.max-tool-calls=6", "mcphub.runs.timeout=20s",
+		"mcphub.runs.max-concurrent=4", "mcphub.runs.max-tool-result-chars=300", "mcphub.runs.max-message-chars=200",
+		"mcphub.runs.store-content=true", "mcphub.runs.stale-after=15m",
+		"GROQ_API_KEY=" + HubTest.PROVIDER_KEY, "GROQ_MODEL=dummy-model",
+		// Nothing listens there, so no test can reach the real provider.
+		"spring.ai.openai.base-url=http://127.0.0.1:1/v1" })
 @interface HubTest {
 
 	String ADMIN_KEY = "dummy-admin-key-for-tests-0123456789";
+
+	String PROVIDER_KEY = "dummy-provider-key-0123456789";
 
 	/** Base64 of "0123456789abcdef0123456789abcdef". */
 	String SECRET_KEY = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";

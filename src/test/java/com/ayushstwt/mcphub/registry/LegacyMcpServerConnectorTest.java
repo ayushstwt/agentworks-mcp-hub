@@ -2,6 +2,7 @@ package com.ayushstwt.mcphub.registry;
 
 import java.net.InetAddress;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -45,7 +46,7 @@ class LegacyMcpServerConnectorTest {
 		DiscoveryResult result = connector.discover(server(SECRET));
 
 		assertThat(result.complete()).isTrue();
-		assertThat(result.tools()).containsExactly(new DiscoveredTool("add", "Add", "Adds", false,
+		assertThat(result.tools()).containsExactly(tool("add", "Add", "Adds",
 				Map.of("type", "object", "properties", Map.of("a", Map.of("type", "number")))));
 		awaitClosed();
 		assertThat(remote.requests()).allMatch(request -> SECRET.equals(request.authorization()));
@@ -117,6 +118,22 @@ class LegacyMcpServerConnectorTest {
 	}
 
 	@Test
+	void closingDoesNotWaitForAServerThatNeverAnswers() {
+		remote.on("DELETE", request -> {
+			ScriptedMcpServer.sleep(8000);
+			return new Reply(200, null, "", Map.of());
+		});
+		McpHubProperties impatient = properties(Duration.ofSeconds(5), Duration.ofSeconds(1));
+		McpSession session = connector(impatient, HostResolver.SYSTEM).open(server(null));
+		long start = System.nanoTime();
+
+		session.close();
+
+		assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(4));
+		assertThat(remote.count("DELETE")).isEqualTo(1);
+	}
+
+	@Test
 	void doesNotFollowRedirects() {
 		try (ScriptedMcpServer target = new ScriptedMcpServer()) {
 			remote.on("initialize", request -> new Reply(307, null, "", Map.of("Location", target.url() + "/mcp")));
@@ -180,9 +197,30 @@ class LegacyMcpServerConnectorTest {
 
 		assertThat(result.problem()).isEqualTo(Problem.TOOLS_SKIPPED);
 		assertThat(result.tools()).containsExactly(
-				new DiscoveredTool("echo", "[redacted]", "ab [redacted]", false,
+				tool("echo", "[redacted]", "ab [redacted]",
 						Map.of("type", "object", "x", List.of("[redacted]", Map.of("[redacted]", 1)))),
-				new DiscoveredTool("long", null, "x".repeat(100), true, Map.of("type", "object")));
+				new DiscoveredTool("long", null, "x".repeat(100), true, Map.of("type", "object"),
+						ToolDefinitionHash.of("x".repeat(101), Map.of("type", "object"), null)));
+	}
+
+	@Test
+	void theHashCoversTheHintsAndTheWholeDescription() {
+		List<String> hashes = new ArrayList<>();
+		for (String definition : List.of("\"description\": \"%s\"".formatted("x".repeat(101)),
+				"\"description\": \"%s\"".formatted("x".repeat(100) + "y"),
+				"\"description\": \"%s\", \"annotations\": {\"readOnlyHint\": true}".formatted("x".repeat(101)),
+				"\"description\": \"%s\", \"annotations\": {\"readOnlyHint\": false}".formatted("x".repeat(101)))) {
+			remote.on("tools/list", request -> request.result("{\"tools\": [{\"name\": \"a\", " + definition
+					+ ", \"inputSchema\": {\"type\": \"object\"}}]}"));
+			hashes.add(connector.discover(server(null)).tools().getFirst().definitionHash());
+		}
+
+		assertThat(hashes).doesNotHaveDuplicates().hasSize(4);
+	}
+
+	private static DiscoveredTool tool(String name, String title, String description, Map<String, Object> schema) {
+		return new DiscoveredTool(name, title, description, false, schema,
+				ToolDefinitionHash.of(description, schema, null));
 	}
 
 	private static Reply page(ScriptedMcpServer.Request request, int pages, int toolsPerPage) {
@@ -218,9 +256,14 @@ class LegacyMcpServerConnectorTest {
 	}
 
 	private static McpHubProperties properties(Duration deadline) {
+		return properties(deadline, Duration.ofSeconds(10));
+	}
+
+	private static McpHubProperties properties(Duration deadline, Duration readTimeout) {
 		return new McpHubProperties("", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=", null, null,
 				new McpHubProperties.Registry(false, List.of("127.0.0.1"), Duration.ofSeconds(2),
-						Duration.ofSeconds(10), deadline, 3, 5, DataSize.ofMegabytes(1), 100));
+						readTimeout, deadline, 3, 5, DataSize.ofMegabytes(1), 100),
+				null);
 	}
 
 }

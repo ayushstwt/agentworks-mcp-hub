@@ -17,7 +17,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
 		properties = { "POSTGRES_HOST=unused", "POSTGRES_PORT=1", "POSTGRES_DB=unused", "POSTGRES_USER=unused",
-				"POSTGRES_PASSWORD=unused", "mcphub.admin-api-key=", "mcphub.secret-key=" })
+				"POSTGRES_PASSWORD=unused", "mcphub.admin-api-key=", "mcphub.secret-key=",
+				"GROQ_API_KEY=", "GROQ_MODEL=" })
 class McpHubApplicationTests {
 
 	@LocalServerPort

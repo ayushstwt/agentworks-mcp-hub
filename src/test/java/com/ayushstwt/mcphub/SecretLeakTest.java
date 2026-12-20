@@ -17,14 +17,17 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.TestPropertySource;
 
 import static com.ayushstwt.mcphub.HubClient.SERVERS;
 import static com.ayushstwt.mcphub.HubClient.json;
 import static com.ayushstwt.mcphub.HubClient.registration;
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Remote servers that send our credential back, in valid and in broken responses. */
+/** Remote servers that send our credential back, in valid and in broken responses. Logs at DEBUG. */
 @HubTest
+@TestPropertySource(properties = { "logging.level.root=DEBUG", "mcphub.registry.read-timeout=3s",
+		"mcphub.registry.discovery-timeout=5s" })
 @ExtendWith(OutputCaptureExtension.class)
 class SecretLeakTest {
 

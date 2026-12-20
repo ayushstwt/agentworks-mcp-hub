@@ -20,6 +20,28 @@ spring:
     mcp:
       client:
         enabled: false
+    model:
+      chat: openai
+      # Only the chat model is used.
+      embedding: none
+      image: none
+      moderation: none
+      decision: none
+      audio:
+        speech: none
+        transcription: none
+    chat:
+      client:
+        enabled: false
+    openai:
+      base-url: https://api.groq.com/openai/v1
+      # Must stay defined, even if empty: without it the client would look for an OpenAI key.
+      api-key: ${GROQ_API_KEY:}
+      max-retries: 1
+      chat:
+        model: ${GROQ_MODEL:}
+        # Groq rejects requests that contain earlier reasoning.
+        replay-reasoning-content: false
 
 management:
   endpoints:
@@ -32,6 +54,18 @@ logging:
     # These loggers write text received from remote MCP servers, which could echo a credential.
     io.modelcontextprotocol: "OFF"
     reactor.core.publisher.Operators: "OFF"
+    # These can write prompts, replies, tool results or provider errors.
+    org.springframework.ai.mcp: "OFF"
+    org.springframework.ai.openai: "OFF"
+    org.springframework.ai.model.tool: "OFF"
+    org.springframework.ai.tool: "OFF"
+    com.openai: "OFF"
+    okhttp3: "OFF"
+    # At DEBUG this writes whole entities, with prompts, replies and encrypted secrets.
+    org.hibernate.orm.core: INFO
+    # At DEBUG these write rejected requests, which can contain credentials and messages.
+    org.springframework.web.method: INFO
+    org.springframework.web.servlet.mvc.method.annotation: INFO
 
 springdoc:
   api-docs:
@@ -56,3 +90,12 @@ mcphub:
     max-tools-per-server: ${MCPHUB_REGISTRY_MAX_TOOLS_PER_SERVER:500}
     max-response-size: ${MCPHUB_REGISTRY_MAX_RESPONSE_SIZE:2MB}
     max-description-length: ${MCPHUB_REGISTRY_MAX_DESCRIPTION_LENGTH:4000}
+  runs:
+    max-steps: ${MCPHUB_RUNS_MAX_STEPS:8}
+    max-tool-calls: ${MCPHUB_RUNS_MAX_TOOL_CALLS:50}
+    timeout: ${MCPHUB_RUNS_TIMEOUT:120s}
+    max-concurrent: ${MCPHUB_RUNS_MAX_CONCURRENT:4}
+    max-tool-result-chars: ${MCPHUB_RUNS_MAX_TOOL_RESULT_CHARS:8000}
+    max-message-chars: ${MCPHUB_RUNS_MAX_MESSAGE_CHARS:8000}
+    store-content: ${MCPHUB_RUNS_STORE_CONTENT:true}
+    stale-after: ${MCPHUB_RUNS_STALE_AFTER:15m}

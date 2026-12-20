@@ -9,6 +9,8 @@ import com.ayushstwt.mcphub.registry.DiscoveredTool;
 import com.ayushstwt.mcphub.registry.DiscoveryResult;
 import com.ayushstwt.mcphub.registry.DiscoveryResult.Problem;
 import com.ayushstwt.mcphub.registry.McpServerConnector;
+import com.ayushstwt.mcphub.registry.McpSession;
+import com.ayushstwt.mcphub.registry.ToolDefinitionHash;
 
 /** Gives a prepared result instead of connecting. */
 class FakeMcpServerConnector implements McpServerConnector {
@@ -22,6 +24,11 @@ class FakeMcpServerConnector implements McpServerConnector {
 	public DiscoveryResult discover(McpServer server) {
 		whileConnected.run();
 		return result;
+	}
+
+	@Override
+	public McpSession open(McpServer server) {
+		throw new UnsupportedOperationException();
 	}
 
 	void respondWith(DiscoveryResult result) {
@@ -44,7 +51,9 @@ class FakeMcpServerConnector implements McpServerConnector {
 	}
 
 	static DiscoveredTool tool(String name, String description) {
-		return new DiscoveredTool(name, null, description, false, Map.of("type", "object", "required", List.of("a")));
+		Map<String, Object> schema = Map.of("type", "object", "required", List.of("a"));
+		return new DiscoveredTool(name, null, description, false, schema,
+				ToolDefinitionHash.of(description, schema, null));
 	}
 
 }

@@ -8,8 +8,8 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 /**
- * Replaces all settings. Without {@code authSecret} the stored one is kept, without
- * {@code authHeaderName} header and secret are removed.
+ * Replaces all settings. Without {@code authSecret} the stored one is kept, unless address or header
+ * change. Without {@code authHeaderName} header and secret are removed.
  */
 public record UpdateMcpServerRequest(
 		@Schema(example = "Weather tools") @NotBlank @Size(max = 120) String name,
@@ -24,7 +24,8 @@ public record UpdateMcpServerRequest(
 		@Schema(example = "Authorization", description = "Leave out to remove header and secret") @Size(max = 100)
 		String authHeaderName,
 		@Schema(example = "Bearer your-new-token", accessMode = Schema.AccessMode.WRITE_ONLY,
-				description = "The full header value. Leave out to keep the stored one")
+				description = "The full header value. Leave out to keep the stored one, which is only possible "
+						+ "if baseUrl, endpointPath and authHeaderName stay the same")
 		@Size(min = 8, max = 4096)
 		@Pattern(regexp = CreateMcpServerRequest.SECRET, message = CreateMcpServerRequest.SECRET_MESSAGE)
 		String authSecret) {

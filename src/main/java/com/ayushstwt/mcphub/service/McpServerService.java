@@ -1,6 +1,7 @@
 package com.ayushstwt.mcphub.service;
 
 import java.net.URI;
+import java.util.Objects;
 
 import com.ayushstwt.mcphub.constants.ErrorMessages;
 import com.ayushstwt.mcphub.constants.McpProtocol;
@@ -45,6 +46,9 @@ public class McpServerService {
 	public McpServerResponse register(CreateMcpServerRequest request) {
 		Settings settings = validate(request.baseUrl(), request.endpointPath(), request.transport(),
 				request.protocol(), request.authHeaderName(), request.authSecret());
+		if (settings.authHeaderName() != null && settings.encryptedSecret() == null) {
+			throw AppException.invalidField("authSecret", "is required when authHeaderName is set");
+		}
 		McpServer server = new McpServer();
 		server.setName(request.name());
 		server.setSlug(request.slug());
@@ -113,20 +117,18 @@ public class McpServerService {
 	private record Settings(String baseUrl, String endpointPath, McpTransportType transport, String authHeaderName,
 			String encryptedSecret) {
 
+		/** A stored secret is never kept for another address or header. */
 		void applyTo(McpServer server) {
+			boolean sameDestination = baseUrl.equals(server.getBaseUrl())
+					&& endpointPath.equals(server.getEndpointPath())
+					&& Objects.equals(authHeaderName, server.getAuthHeaderName());
 			server.setBaseUrl(baseUrl);
 			server.setEndpointPath(endpointPath);
 			server.setTransport(transport);
 			server.setProtocol(McpProtocol.LEGACY);
 			server.setAuthHeaderName(authHeaderName);
-			if (authHeaderName == null) {
-				server.setAuthSecretEncrypted(null);
-			}
-			else if (encryptedSecret != null) {
+			if (encryptedSecret != null || !sameDestination) {
 				server.setAuthSecretEncrypted(encryptedSecret);
-			}
-			else if (server.getAuthSecretEncrypted() == null) {
-				throw AppException.invalidField("authSecret", "is required when authHeaderName is set");
 			}
 		}
 

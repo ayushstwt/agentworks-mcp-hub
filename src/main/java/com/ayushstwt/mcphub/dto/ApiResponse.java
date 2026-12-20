@@ -13,7 +13,7 @@ public record ApiResponse<T>(
 		@JsonInclude(JsonInclude.Include.NON_NULL) @Schema(description = "Errors only") String errorCode,
 		@JsonInclude(JsonInclude.Include.ALWAYS) T data,
 		@JsonInclude(JsonInclude.Include.NON_NULL) @Schema(description = "Lists only") PageMetadata metadata,
-		@JsonInclude(JsonInclude.Include.NON_NULL) @Schema(description = "Validation errors only") List<ApiError> errors,
+		@JsonInclude(JsonInclude.Include.NON_NULL) @Schema(description = "Details per field or item, if there are any") List<ApiError> errors,
 		@JsonInclude(JsonInclude.Include.NON_NULL) @Schema(description = "Errors only") String path,
 		Instant timestamp) {
 

@@ -5,10 +5,12 @@ import java.util.Collection;
 import java.util.List;
 
 import com.ayushstwt.mcphub.entity.McpTool;
+import jakarta.persistence.LockModeType;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
@@ -16,6 +18,24 @@ public interface McpToolRepository extends JpaRepository<McpTool, Long> {
 
 	/** All tools ever seen on the server, including removed ones. */
 	List<McpTool> findByServerId(Long serverId);
+
+	/** Like {@link #findByServerId}, but nobody else can change the tools until the transaction ends. */
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select t from McpTool t where t.server.id = :serverId order by t.id")
+	List<McpTool> lockByServerId(Long serverId);
+
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@Query("select t from McpTool t where t.id in :ids order by t.id")
+	List<McpTool> lockByIds(Collection<Long> ids);
+
+	/** What the agent may use right now, with the servers loaded. */
+	@Query("""
+			select t from McpTool t join fetch t.server s
+			where t.id in (select a.tool.id from AgentTool a where a.agent.id = :agentId)
+			and t.removedAt is null and t.riskLevel = com.ayushstwt.mcphub.constants.ToolRiskLevel.SAFE
+			order by s.id, t.id
+			""")
+	List<McpTool> findUsableByAgentId(Long agentId);
 
 	long countByServerIdAndRemovedAtIsNull(Long serverId);
 

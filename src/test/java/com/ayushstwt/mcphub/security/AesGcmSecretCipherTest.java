@@ -53,7 +53,7 @@ class AesGcmSecretCipherTest {
 
 	private static AesGcmSecretCipher cipher(String key) {
 		return new AesGcmSecretCipher(new McpHubProperties("", Base64.getEncoder().encodeToString(key.getBytes()),
-				null, null, null));
+				null, null, null, null));
 	}
 
 }

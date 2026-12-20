@@ -119,8 +119,10 @@ public class McpServerController {
 	}
 
 	@Operation(summary = "Replace a server's settings",
-			description = "Without authSecret the stored one is kept. Without authHeaderName header and secret are "
-					+ "removed. Does not connect: refresh the server afterwards if its connection settings changed.")
+			description = "Without authSecret the stored one is kept, unless baseUrl, endpointPath or authHeaderName "
+					+ "change: then it is removed and the tools have to be classified again. Without authHeaderName "
+					+ "header and secret are removed. Does not connect: refresh the server afterwards if its connection "
+					+ "settings changed.")
 	@PutMapping("/{id}")
 	public ResponseEntity<ApiResponse<McpServerResponse>> update(@PathVariable Long id,
 			@Valid @RequestBody UpdateMcpServerRequest request) {
@@ -136,7 +138,9 @@ public class McpServerController {
 	}
 
 	@Operation(summary = "Read the server's tools again",
-			description = "Missing tools are only removed from the catalog if the whole list could be read.")
+			description = "Missing tools are only removed from the catalog if the whole list could be read. Tools "
+					+ "whose definition changed go back to UNCLASSIFIED, are taken away from all agents and are listed "
+					+ "in resetTools.")
 	@PostMapping("/{id}/refresh")
 	public ResponseEntity<ApiResponse<McpServerResponse>> refresh(@PathVariable Long id) {
 		return ResponseEntity.ok(ApiResponse.success("MCP server refreshed", serverService.refresh(id)));

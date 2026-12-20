@@ -23,6 +23,18 @@ public enum ErrorMessages {
 	E012(HttpStatus.METHOD_NOT_ALLOWED, "Method not allowed"),
 	E013(HttpStatus.NOT_ACCEPTABLE, "Requested response type is not supported"),
 	E014(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Content type is not supported"),
+	E015(HttpStatus.NOT_FOUND, "Agent with id %s not found"),
+	E016(HttpStatus.CONFLICT, "An agent with this slug already exists"),
+	E017(HttpStatus.NOT_FOUND, "Tool with id %s not found"),
+	E018(HttpStatus.NOT_FOUND, "Run with id %s not found"),
+	E019(HttpStatus.CONFLICT, "Some tools cannot be given to an agent, see errors"),
+	E020(HttpStatus.CONFLICT, "The agent is disabled"),
+	E021(HttpStatus.TOO_MANY_REQUESTS, "Too many runs at the same time, please retry later"),
+	E022(HttpStatus.SERVICE_UNAVAILABLE, "The model provider is not available"),
+	E023(HttpStatus.TOO_MANY_REQUESTS, "The model provider's rate limit was reached"),
+	E024(HttpStatus.BAD_GATEWAY, "The model provider rejected the request or gave no usable reply"),
+	E025(HttpStatus.BAD_GATEWAY, "An MCP server of the agent could not be used"),
+	E026(HttpStatus.INTERNAL_SERVER_ERROR, "The run was interrupted before it finished"),
 	INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred");
 
 	private final HttpStatus httpStatus;

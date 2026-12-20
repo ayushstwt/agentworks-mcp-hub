@@ -1,6 +1,7 @@
 package com.ayushstwt.mcphub;
 
 import java.net.http.HttpResponse;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
@@ -28,7 +29,16 @@ class OpenApiDocsTest {
 		assertThat(scheme.path("name").asString()).isEqualTo("X-Admin-Key");
 		assertThat(scheme.path("in").asString()).isEqualTo("header");
 		assertThat(docs.path("paths").propertyNames()).contains("/api/v1/mcp-servers", "/api/v1/mcp-servers/{id}",
-				"/api/v1/mcp-servers/{id}/refresh", "/api/v1/mcp-servers/{id}/tools", "/api/v1/tools");
+				"/api/v1/mcp-servers/{id}/refresh", "/api/v1/mcp-servers/{id}/tools", "/api/v1/tools",
+				"/api/v1/tools/{toolId}/risk", "/api/v1/agents", "/api/v1/agents/{id}", "/api/v1/agents/{id}/tools",
+				"/api/v1/agents/{id}/runs", "/api/v1/runs/{runId}");
+		for (String example : List.of("/paths/~1api~1v1~1agents/post/responses/201",
+				"/paths/~1api~1v1~1agents~1{id}~1tools/put/responses/409",
+				"/paths/~1api~1v1~1agents~1{id}~1runs/post/responses/201",
+				"/paths/~1api~1v1~1runs~1{runId}/get/responses/200",
+				"/paths/~1api~1v1~1tools~1{toolId}~1risk/put/responses/200")) {
+			assertThat(docs.at(example).toString()).as(example).contains("\"example\":{\"status\"");
+		}
 		assertThat(docs.at("/paths/~1api~1v1~1mcp-servers/post/responses/201").toString()).contains("example");
 		assertThat(docs.at("/components/schemas/CreateMcpServerRequest/properties/slug/example").asString())
 			.isEqualTo("weather");

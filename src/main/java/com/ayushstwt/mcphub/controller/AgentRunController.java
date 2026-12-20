@@ -1,0 +1,138 @@
+package com.ayushstwt.mcphub.controller;
+
+import java.net.URI;
+import java.util.List;
+
+import com.ayushstwt.mcphub.dto.AgentRunRequest;
+import com.ayushstwt.mcphub.dto.AgentRunResponse;
+import com.ayushstwt.mcphub.dto.ApiResponse;
+import com.ayushstwt.mcphub.dto.PageMetadata;
+import com.ayushstwt.mcphub.service.AgentRunService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import lombok.RequiredArgsConstructor;
+
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+@Tag(name = "Agent runs")
+@RestController
+@RequestMapping("/api/v1")
+@RequiredArgsConstructor
+public class AgentRunController {
+
+	private static final String FINISHED_EXAMPLE = """
+			{
+			  "status": "success",
+			  "message": "Run finished with status COMPLETED",
+			  "data": {
+			    "id": 100, "agentId": 1, "status": "COMPLETED",
+			    "inputMessage": "What is 17 plus 25?", "finalAnswer": "17 plus 25 is 42.", "errorCode": null,
+			    "promptTokens": 310, "completionTokens": 54,
+			    "startedAt": "2026-01-15T10:15:30Z", "finishedAt": "2026-01-15T10:15:32Z",
+			    "steps": [
+			      {"seq": 1, "type": "MODEL_CALL", "toolId": null, "toolName": null, "outcome": "SUCCESS", "durationMs": 640},
+			      {"seq": 2, "type": "TOOL_CALL", "toolId": 10, "toolName": "calc.add", "outcome": "SUCCESS", "durationMs": 35},
+			      {"seq": 3, "type": "MODEL_CALL", "toolId": null, "toolName": null, "outcome": "SUCCESS", "durationMs": 410}
+			    ]
+			  },
+			  "timestamp": "2026-01-15T10:15:32Z"
+			}""";
+
+	private static final String TRACE_EXAMPLE = """
+			{
+			  "status": "success",
+			  "message": "Run retrieved",
+			  "data": {
+			    "id": 100, "agentId": 1, "status": "COMPLETED",
+			    "inputMessage": "What is 17 plus 25?", "finalAnswer": "17 plus 25 is 42.", "errorCode": null,
+			    "promptTokens": 310, "completionTokens": 54,
+			    "startedAt": "2026-01-15T10:15:30Z", "finishedAt": "2026-01-15T10:15:32Z",
+			    "steps": [
+			      {"seq": 1, "type": "MODEL_CALL", "toolId": null, "toolName": null, "outcome": "SUCCESS", "durationMs": 640},
+			      {"seq": 2, "type": "TOOL_CALL", "toolId": 10, "toolName": "calc.add",
+			       "arguments": "{\\"a\\":17,\\"b\\":25}", "result": "42", "outcome": "SUCCESS", "durationMs": 35},
+			      {"seq": 3, "type": "MODEL_CALL", "toolId": null, "toolName": null,
+			       "result": "17 plus 25 is 42.", "outcome": "SUCCESS", "durationMs": 410}
+			    ]
+			  },
+			  "timestamp": "2026-01-15T10:16:00Z"
+			}""";
+
+	private static final String BUSY_EXAMPLE = """
+			{
+			  "status": "error",
+			  "message": "Too many runs at the same time, please retry later",
+			  "errorCode": "E021",
+			  "data": null,
+			  "path": "/api/v1/agents/1/runs",
+			  "timestamp": "2026-01-15T10:15:30Z"
+			}""";
+
+	private static final String UNAVAILABLE_EXAMPLE = """
+			{
+			  "status": "error",
+			  "message": "The model provider is not available",
+			  "errorCode": "E022",
+			  "data": null,
+			  "path": "/api/v1/agents/1/runs",
+			  "timestamp": "2026-01-15T10:15:30Z"
+			}""";
+
+	private final AgentRunService runService;
+
+	@Operation(summary = "Run an agent and wait for the result",
+			description = "Once a run has started, the answer is always 201: check status and errorCode. The steps come "
+					+ "without arguments and results, which are part of GET /api/v1/runs/{runId}.")
+	@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "201", description = "The run is over",
+			useReturnTypeSchema = true, content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+					examples = @ExampleObject(FINISHED_EXAMPLE)))
+	@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "429", description = "Too many runs",
+			content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE, examples = @ExampleObject(BUSY_EXAMPLE)))
+	@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "503",
+			description = "No key or model is configured", content = @Content(
+					mediaType = MediaType.APPLICATION_JSON_VALUE, examples = @ExampleObject(UNAVAILABLE_EXAMPLE)))
+	@PostMapping("/agents/{id}/runs")
+	public ResponseEntity<ApiResponse<AgentRunResponse>> run(@PathVariable Long id,
+			@Valid @RequestBody AgentRunRequest request) {
+		AgentRunResponse run = runService.run(id, request);
+		return ResponseEntity.created(URI.create("/api/v1/runs/" + run.id()))
+			.body(ApiResponse.success("Run finished with status " + run.status(), run));
+	}
+
+	@Operation(summary = "List the runs of an agent", description = "Newest first, without steps.")
+	@GetMapping("/agents/{id}/runs")
+	public ResponseEntity<ApiResponse<List<AgentRunResponse>>> list(@PathVariable Long id,
+			@RequestParam(defaultValue = "0") @Min(0) int page,
+			@RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
+		Page<AgentRunResponse> result = runService.list(id,
+				PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "startedAt", "id")));
+		return ResponseEntity
+			.ok(ApiResponse.success("Runs retrieved", result.getContent(), PageMetadata.from(result)));
+	}
+
+	@Operation(summary = "Get a run with all its steps")
+	@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Found",
+			useReturnTypeSchema = true, content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+					examples = @ExampleObject(TRACE_EXAMPLE)))
+	@GetMapping("/runs/{runId}")
+	public ResponseEntity<ApiResponse<AgentRunResponse>> get(@PathVariable Long runId) {
+		return ResponseEntity.ok(ApiResponse.success("Run retrieved", runService.get(runId)));
+	}
+
+}

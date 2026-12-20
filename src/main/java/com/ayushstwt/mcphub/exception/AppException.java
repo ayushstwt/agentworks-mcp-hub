@@ -13,7 +13,7 @@ public class AppException extends BaseException {
 	}
 
 	private AppException(List<ApiError> errors) {
-		super(errors);
+		super(ErrorMessages.E005, errors);
 	}
 
 	/** A validation error on one request field. */

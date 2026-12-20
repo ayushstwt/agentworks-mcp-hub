@@ -1,14 +1,15 @@
 # AgentWorks MCP Hub
 
-The backend of an open-source, self-hosted control plane for AI agents. It registers MCP servers and keeps a catalog of
-the tools they offer. Later phases will run agents on top of that catalog, with tool permissions and human approval.
+The backend of an open-source, self-hosted control plane for AI agents. It registers MCP servers, keeps a catalog of the
+tools they offer, and runs agents that may use selected tools. Every run leaves a trace. Human approval of risky tool
+calls comes in a later phase.
 
 | Phase | Content | Status |
 |---|---|---|
 | 1. Registry | Register MCP servers, discover their tools, tool catalog | done |
-| 2. Agents | Define and run agents that use catalog tools | planned |
-| 3. Policy and approval | Tool permissions, human approval before a tool runs | planned |
-| 4. Traces | Record what every run did | planned |
+| 2. Agents | Risk levels, agents with a tool allowlist, runs with a trace | done |
+| 3. Approval | Human approval before a sensitive tool runs | planned |
+| 4. Run analytics | Evaluate the recorded traces | planned |
 | 5. UI | Web interface | planned |
 | 6. Hub as MCP server | Offer the approved tools through one MCP endpoint | planned |
 
@@ -58,6 +59,20 @@ You need JDK 21, Docker and PowerShell 7.
    Leave out `authHeaderName` and `authSecret` if the server needs no credentials. For a server on your own machine or
    network, add its host to `MCPHUB_REGISTRY_ALLOWED_HOSTS` first (see [Addresses](#addresses-ssrf)).
 
+5. To run agents, set `GROQ_API_KEY` and `GROQ_MODEL` in `.env` and restart. Then decide that a tool is safe, create an
+   agent, give it the tool and ask it something. `10` and `1` stand for the ids of the tool and the agent:
+
+   ```powershell
+   $api = 'http://localhost:8080/api/v1'
+   $json = @{ Headers = $headers; ContentType = 'application/json' }
+   $agent = @{ name = 'Weather'; slug = 'weather-agent'; systemPrompt = 'You answer questions about the weather.' }
+
+   Invoke-RestMethod "$api/tools/10/risk" -Method Put @json -Body '{"riskLevel": "SAFE"}'
+   Invoke-RestMethod "$api/agents" -Method Post @json -Body ($agent | ConvertTo-Json)
+   Invoke-RestMethod "$api/agents/1/tools" -Method Put @json -Body '{"toolIds": [10]}'
+   Invoke-RestMethod "$api/agents/1/runs" -Method Post @json -Body '{"message": "Will it rain in Pune today?"}'
+   ```
+
 Run the tests (they need Docker, but neither `.env` nor any keys):
 
 ```powershell
@@ -78,11 +93,22 @@ All endpoints need the `X-Admin-Key` header, except `GET /actuator/health`.
 | `POST /api/v1/mcp-servers/{id}/refresh` | Read its tools again |
 | `GET /api/v1/mcp-servers/{id}/tools` | Tools of one server (`page`, `size`) |
 | `GET /api/v1/tools` | Tools of all servers (`serverId`, `name`, `page`, `size`) |
+| `PUT /api/v1/tools/{toolId}/risk` | Set the risk level of a tool |
+| `POST /api/v1/agents` | Create an agent |
+| `GET /api/v1/agents` | List agents (`page`, `size`) |
+| `GET /api/v1/agents/{id}` | Get an agent |
+| `PUT /api/v1/agents/{id}` | Replace its settings, but not its tools |
+| `DELETE /api/v1/agents/{id}` | Delete the agent; its runs can still be read by their id |
+| `PUT /api/v1/agents/{id}/tools` | Replace the list of tools it may use |
+| `POST /api/v1/agents/{id}/runs` | Run the agent and wait for the result |
+| `GET /api/v1/agents/{id}/runs` | Its runs, newest first (`page`, `size`) |
+| `GET /api/v1/runs/{runId}` | One run with all its steps |
 
 - A server is saved even if it cannot be reached. Check `status` and `lastError` in the response.
-- `PUT` keeps the stored secret if `authSecret` is left out, and removes header and secret if `authHeaderName` is left
-  out. It does not connect. If the connection settings changed, the status goes back to `NEVER_CHECKED` until you
-  refresh.
+- `PUT` on a server keeps the stored secret if `authSecret` is left out. But if `baseUrl`, `endpointPath` or
+  `authHeaderName` changes, a secret that is not sent again is deleted (`authSecretSet` is then false), so that it never
+  goes to a destination it was not meant for. Without `authHeaderName`, header and secret are removed.
+- `PUT` does not connect. If the connection settings changed, the status goes back to `NEVER_CHECKED` until you refresh.
 - `discoveryComplete` is false if a limit, a timeout or an error kept the hub from reading all tools. Such a check adds
   and updates tools, but never removes any.
 - Only the Streamable HTTP transport and the MCP specification up to 2025-11-25 (`"protocol": "LEGACY"`) are supported.
@@ -102,9 +128,76 @@ Errors have the same shape as successful responses, with a stable `errorCode`:
 | `E010` | 403 | Not allowed |
 | `E011` | 409 | Changed by another request in the meantime |
 | `E012`, `E013`, `E014` | 405, 406, 415 | Wrong method, response type or content type |
+| `E015`, `E017`, `E018` | 404 | Unknown agent, tool, run |
+| `E016` | 409 | Agent slug already used |
+| `E019` | 409 | Tools that an agent cannot have; `errors` has the tool id in `field` and the reason in `message` |
+| `E020` | 409 | The agent is disabled |
+| `E021` | 429 | Too many runs at the same time |
+| `E022` | 503 | Model provider not available, or no key or model configured |
+| `E023` | 429 | Rate limit of the model provider |
+| `E024` | 502 | The model provider rejected the request or gave no usable reply |
+| `E025` | 502 | An MCP server of the agent could not be used |
+| `E026` | 500 | The run was interrupted, for example by a restart |
 | `INTERNAL_ERROR` | 500 | Unexpected error |
 
+Once a run has started, the answer is always 201. A later problem is in `errorCode` of the run, not in the HTTP status.
+
 Set `MCPHUB_DOCS_PUBLIC=true` to get Swagger UI at `/swagger-ui.html`. The documentation is then readable without a key.
+
+## Agents
+
+### Risk levels
+
+Every tool has a risk level, which only an admin sets:
+
+| Level | Meaning |
+|---|---|
+| `UNCLASSIFIED` | Default. Nobody has looked at the tool yet. Cannot be used. |
+| `SAFE` | Can be given to an agent, which then uses it without asking. |
+| `SENSITIVE` | Needs human approval. Cannot be used until approvals exist (phase 3). |
+
+A server could get a harmless tool approved and change it later (a "rug pull"). The hub therefore keeps a hash of each
+tool's full description, input schema and behaviour hints (read-only, destructive, idempotent, open-world). If the hash
+changes, the tool goes back to `UNCLASSIFIED` and is taken away from every agent. This is checked:
+
+- when the server is refreshed; `resetTools` in the response lists the tools,
+- at the start of every run; the changed tool is withheld and appears in the trace as `DENIED`.
+
+The same happens to all tools of a server if its base URL, endpoint path or header name changes. A tool that is set to
+anything but `SAFE` is also taken away from all agents. After an upgrade from phase 1, refresh each server once before
+you classify its tools.
+
+### Runs
+
+A run connects to the servers of the agent's tools, then repeats: ask the model, decide about each tool call it wants,
+execute the allowed ones, and give the results back. It ends with an answer or at a limit:
+
+| Status | Meaning |
+|---|---|
+| `COMPLETED` | The model answered |
+| `MAX_STEPS_REACHED` | The limit on model calls or on tool calls was reached. Tool calls in the last reply were not executed |
+| `TIMED_OUT` | The time was up |
+| `FAILED` | See `errorCode` |
+| `RUNNING` | Not over yet |
+
+- The model only sees the tools on the agent's list, named `serverSlug.toolName`. A call of anything else is not
+  executed and is recorded as `DENIED`. The provider may reject such a reply itself; the run then fails with `E024`.
+- The fixed rules about untrusted tool results are added to every system prompt.
+- The limit on concurrent runs counts per process. Two instances of the hub allow twice as many.
+- A run that a crash or restart cut off stays `RUNNING`. At startup, the hub marks such runs as `FAILED` with `E026` if
+  they are older than `MCPHUB_RUNS_STALE_AFTER`. Younger ones are only found at the next start after that.
+- A tool call that the timeout cut off may still finish on the remote server. The hub cannot undo or even notice that.
+
+### Traces
+
+Each model call and tool call is saved as soon as it is over, so an interrupted run still has the steps until then. A
+step has its type, tool, arguments, result, outcome (`SUCCESS`, `ERROR`, `DENIED`) and duration; the run has the
+message, the answer and the number of tokens.
+
+- Only the visible text of the model is kept, never its reasoning.
+- Texts are redacted and then cut to `MCPHUB_RUNS_MAX_TOOL_RESULT_CHARS`.
+- With `MCPHUB_RUNS_STORE_CONTENT=false` only metadata is stored: tool names, outcomes, durations and token counts. The
+  answer is then only part of the response that started the run.
 
 ## Configuration
 
@@ -119,12 +212,22 @@ Set these as environment variables or in `.env`.
 | `MCPHUB_REGISTRY_STRICT` | `mcphub.registry.strict` | `false` | Only allow the hosts in the next setting |
 | `MCPHUB_REGISTRY_ALLOWED_HOSTS` | `mcphub.registry.allowed-hosts` | empty | Trusted hosts, comma-separated, without port |
 | `MCPHUB_REGISTRY_CONNECT_TIMEOUT` | `mcphub.registry.connect-timeout` | `5s` | Time to open a connection |
-| `MCPHUB_REGISTRY_READ_TIMEOUT` | `mcphub.registry.read-timeout` | `10s` | Time to answer one MCP request |
+| `MCPHUB_REGISTRY_READ_TIMEOUT` | `mcphub.registry.read-timeout` | `10s` | Time to answer one MCP request, including a tool call |
 | `MCPHUB_REGISTRY_DISCOVERY_TIMEOUT` | `mcphub.registry.discovery-timeout` | `30s` | Time for a whole check |
 | `MCPHUB_REGISTRY_MAX_TOOL_PAGES` | `mcphub.registry.max-tool-pages` | `20` | Tool list pages read per check |
 | `MCPHUB_REGISTRY_MAX_TOOLS_PER_SERVER` | `mcphub.registry.max-tools-per-server` | `500` | Tools read per check |
 | `MCPHUB_REGISTRY_MAX_RESPONSE_SIZE` | `mcphub.registry.max-response-size` | `2MB` | Size of one MCP response |
 | `MCPHUB_REGISTRY_MAX_DESCRIPTION_LENGTH` | `mcphub.registry.max-description-length` | `4000` | Longer tool descriptions are cut and marked |
+| `GROQ_API_KEY` | `spring.ai.openai.api-key` | empty | Key of the model provider. Without it the hub starts, but runs fail with `E022` |
+| `GROQ_MODEL` | `spring.ai.openai.chat.model` | empty | Model for agents that do not name one |
+| `MCPHUB_RUNS_MAX_STEPS` | `mcphub.runs.max-steps` | `8` | Model calls per run, at most 25. An agent can only lower it |
+| `MCPHUB_RUNS_MAX_TOOL_CALLS` | `mcphub.runs.max-tool-calls` | `50` | Tool calls per run, at most 200 |
+| `MCPHUB_RUNS_TIMEOUT` | `mcphub.runs.timeout` | `120s` | Time for a whole run, at most 10 minutes |
+| `MCPHUB_RUNS_MAX_CONCURRENT` | `mcphub.runs.max-concurrent` | `4` | Runs at the same time per process, at most 32 |
+| `MCPHUB_RUNS_MAX_TOOL_RESULT_CHARS` | `mcphub.runs.max-tool-result-chars` | `8000` | Longer tool results are cut for the model and the trace, at most 100000 |
+| `MCPHUB_RUNS_MAX_MESSAGE_CHARS` | `mcphub.runs.max-message-chars` | `8000` | Length of the message to an agent, at most 32000 |
+| `MCPHUB_RUNS_STORE_CONTENT` | `mcphub.runs.store-content` | `true` | Whether traces contain texts |
+| `MCPHUB_RUNS_STALE_AFTER` | `mcphub.runs.stale-after` | `15m` | Age at which a `RUNNING` run counts as interrupted at startup. Must be longer than the timeout |
 | `POSTGRES_HOST`, `POSTGRES_PORT` | | `localhost`, `5432` | Database address |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | | required | Database name and login |
 
@@ -138,10 +241,12 @@ Set these as environment variables or in `.env`.
   the hub to the internet. Put it behind HTTPS if it is used over a network.
 - Secrets for MCP servers are encrypted with AES-256-GCM and never returned by the API. If `MCPHUB_SECRET_KEY` is lost or
   changed, they cannot be read any more and have to be set again.
-- A stored secret is sent to whatever address its server has. If you change the base URL, replace the secret as well
-  unless the new address may know it. With an `http://` URL the secret travels unencrypted.
-- The MCP SDK can log text it receives from remote servers, which could contain a credential. Its loggers are switched
-  off in `application.yaml`. Keep it that way in production.
+- With an `http://` URL the secret of a server travels unencrypted.
+- The libraries for MCP, Spring AI and the model provider can log prompts, replies, tool results and credentials. Their
+  loggers are switched off in `application.yaml`. Hibernate and parts of Spring MVC would do so at `DEBUG` and are kept at
+  `INFO`. Leave these settings as they are in production.
+- `OPENAI_LOG=debug` makes the provider's library write whole requests and replies to the console. It ignores the
+  settings above, so do not set it where real data is used.
 
 ### Addresses (SSRF)
 
@@ -162,6 +267,29 @@ with a firewall.
 ### Tool descriptions are untrusted
 
 Names, titles, descriptions and schemas are written by the MCP servers. The hub stores them within its length limits and
-never executes or interprets them. It only removes NUL characters and copies of the server's own credential. In later
-phases this text will be shown to AI models, so a malicious server could use it to try to influence an agent. Only
-register servers you trust.
+never executes or interprets them. It only removes NUL characters and copies of the server's own credential. The
+descriptions and schemas of an agent's tools are shown to the model, so a malicious server could use them to influence
+the agent. Read them before you classify a tool, and only register servers you trust.
+
+### What agents can and cannot do
+
+- **Tool results are untrusted.** A web page or file that a tool returns can contain instructions to the model. The
+  system prompt says to ignore them, but no prompt can guarantee that. The real protection is the allowlist: whatever a
+  result says, the model cannot reach a tool that the agent does not have.
+- **Phase 2 only runs `SAFE` tools**, and runs them without asking anyone. Approvals come in phase 3.
+- **`SAFE` is a human judgement.** The hub does not check what a tool really does, and a server can change the behaviour
+  of a tool without changing its description. Behaviour hints are claims of the server, too.
+- **Data flows between tools.** An agent with one tool that reads private data and another that sends data out can be
+  talked into combining them. Keep such tools in different agents.
+- **The provider sees the content.** System prompt, message, tool definitions and tool results are sent to Groq.
+
+### Redaction
+
+Before a text is stored, returned or given back to the model, the hub removes its own keys, the stored MCP secrets, the
+provider key and common kinds of credentials such as bearer tokens, API keys and private keys. This works for exact
+copies and known patterns. A secret that is encoded, for example as base64, or split into parts is not recognized.
+
+### Other model providers
+
+The environment variable `SPRING_AI_OPENAI_BASE_URL` selects another provider with an OpenAI-compatible API. Groq accepts
+the dot in `serverSlug.toolName`; other providers may reject it.

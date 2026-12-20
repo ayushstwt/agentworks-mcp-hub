@@ -1,6 +1,7 @@
 package com.ayushstwt.mcphub.service;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -10,7 +11,9 @@ import java.util.stream.Collectors;
 
 import com.ayushstwt.mcphub.constants.ErrorMessages;
 import com.ayushstwt.mcphub.constants.McpServerStatus;
+import com.ayushstwt.mcphub.constants.ToolRiskLevel;
 import com.ayushstwt.mcphub.dto.McpServerResponse;
+import com.ayushstwt.mcphub.dto.McpToolResponse;
 import com.ayushstwt.mcphub.entity.McpServer;
 import com.ayushstwt.mcphub.entity.McpTool;
 import com.ayushstwt.mcphub.exception.ResourceAlreadyExistException;
@@ -18,9 +21,11 @@ import com.ayushstwt.mcphub.exception.ResourceNotFoundException;
 import com.ayushstwt.mcphub.exception.ServiceException;
 import com.ayushstwt.mcphub.registry.DiscoveredTool;
 import com.ayushstwt.mcphub.registry.DiscoveryResult;
+import com.ayushstwt.mcphub.repository.AgentToolRepository;
 import com.ayushstwt.mcphub.repository.McpServerRepository;
 import com.ayushstwt.mcphub.repository.McpToolRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -28,6 +33,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 /** The short database transactions of the registry. Nothing in here may use the network. */
+@Slf4j
 @Component
 @RequiredArgsConstructor
 public class McpRegistryStore {
@@ -37,6 +43,8 @@ public class McpRegistryStore {
 	private final McpServerRepository servers;
 
 	private final McpToolRepository tools;
+
+	private final AgentToolRepository agentTools;
 
 	@Transactional
 	public McpServer create(McpServer server) {
@@ -64,7 +72,10 @@ public class McpRegistryStore {
 		return page.map(server -> McpServerResponse.from(server, counts.getOrDefault(server.getId(), 0L)));
 	}
 
-	/** If the change affects the connection, the last check no longer counts. */
+	/**
+	 * If the change affects the connection, the last check no longer counts. If it leads to another
+	 * address or uses another header, the tools have to be classified again.
+	 */
 	@Transactional
 	public McpServerResponse update(Long id, String name, String slug, Consumer<McpServer> connectionChange) {
 		McpServer server = get(id);
@@ -72,6 +83,7 @@ public class McpRegistryStore {
 		server.setName(name);
 		server.setSlug(slug);
 		List<Object> before = connectionOf(server);
+		List<Object> destination = destinationOf(server);
 		connectionChange.accept(server);
 		if (!before.equals(connectionOf(server))) {
 			server.setStatus(McpServerStatus.NEVER_CHECKED);
@@ -79,16 +91,26 @@ public class McpRegistryStore {
 			server.setLastError(null);
 			server.setDiscoveryComplete(false);
 		}
-		return toResponse(servers.saveAndFlush(server));
+		List<McpTool> reset = List.of();
+		if (!destination.equals(destinationOf(server))) {
+			reset = tools.lockByServerId(id)
+				.stream()
+				.filter(tool -> tool.getRiskLevel() != ToolRiskLevel.UNCLASSIFIED)
+				.toList();
+			reset(server, reset, "its server's address or header changed");
+		}
+		return toResponse(servers.saveAndFlush(server), reset);
 	}
 
 	@Transactional
 	public void delete(Long id) {
 		McpServer server = get(id);
+		// Tools before server, in the same order as applyDiscovery, so that the two cannot block each other.
+		agentTools.deleteByToolIds(tools.lockByServerId(id).stream().map(McpTool::getId).toList());
+		tools.softDeleteByServerId(id, Instant.now());
 		server.setDeleted(true);
 		server.setAuthSecretEncrypted(null);
 		servers.saveAndFlush(server);
-		tools.softDeleteByServerId(id, Instant.now());
 	}
 
 	/**
@@ -108,12 +130,31 @@ public class McpRegistryStore {
 		server.setLastCheckedAt(now);
 		server.setLastError(result.problem() == null ? null : result.problem().getMessage());
 		server.setDiscoveryComplete(result.complete());
-		mergeTools(server, result, now);
-		return toResponse(servers.saveAndFlush(server));
+		List<McpTool> reset = mergeTools(server, result, now);
+		return toResponse(servers.saveAndFlush(server), reset);
 	}
 
-	private void mergeTools(McpServer server, DiscoveryResult result, Instant now) {
-		Map<String, McpTool> known = tools.findByServerId(server.getId())
+	/** Tools that are not SAFE are taken away from all agents. */
+	@Transactional
+	public McpToolResponse classify(Long toolId, ToolRiskLevel riskLevel) {
+		McpTool tool = tools.lockByIds(List.of(toolId))
+			.stream()
+			.filter(found -> found.getRemovedAt() == null)
+			.findFirst()
+			.orElseThrow(() -> new ResourceNotFoundException(ErrorMessages.E017, toolId));
+		tool.setRiskLevel(riskLevel);
+		tools.saveAndFlush(tool);
+		if (riskLevel != ToolRiskLevel.SAFE) {
+			agentTools.deleteByToolIds(List.of(toolId));
+		}
+		log.info("Tool {} of server {} was classified as {}", toolId, tool.getServer().getSlug(), riskLevel);
+		return McpToolResponse.from(tool);
+	}
+
+	/** Returns the tools whose definition changed. */
+	private List<McpTool> mergeTools(McpServer server, DiscoveryResult result, Instant now) {
+		List<McpTool> changed = new ArrayList<>();
+		Map<String, McpTool> known = tools.lockByServerId(server.getId())
 			.stream()
 			.collect(Collectors.toMap(McpTool::getName, Function.identity()));
 		for (DiscoveredTool found : result.tools()) {
@@ -128,6 +169,13 @@ public class McpRegistryStore {
 				tool.setRemovedAt(null);
 				tool.setDiscoveredAt(now);
 			}
+			if (!found.definitionHash().equals(tool.getDefinitionHash())) {
+				// A tool without a hash is either new or was found before hashes existed.
+				if (tool.getDefinitionHash() != null || tool.getRiskLevel() != ToolRiskLevel.UNCLASSIFIED) {
+					changed.add(tool);
+				}
+				tool.setDefinitionHash(found.definitionHash());
+			}
 			tool.setTitle(found.title());
 			tool.setDescription(found.description());
 			tool.setDescriptionTruncated(found.descriptionTruncated());
@@ -139,6 +187,19 @@ public class McpRegistryStore {
 		if (result.complete()) {
 			known.values().stream().filter(tool -> tool.getRemovedAt() == null).forEach(tool -> tool.setRemovedAt(now));
 		}
+		reset(server, changed, "its definition changed");
+		return changed;
+	}
+
+	private void reset(McpServer server, List<McpTool> changed, String reason) {
+		if (changed.isEmpty()) {
+			return;
+		}
+		changed.forEach(tool -> tool.setRiskLevel(ToolRiskLevel.UNCLASSIFIED));
+		tools.saveAllAndFlush(changed);
+		agentTools.deleteByToolIds(changed.stream().map(McpTool::getId).toList());
+		changed.forEach(tool -> log.info("Tool {} of server {} was reset to UNCLASSIFIED and detached: {}",
+				tool.getId(), server.getSlug(), reason));
 	}
 
 	private void checkUnique(String name, String slug, long exceptId) {
@@ -148,7 +209,17 @@ public class McpRegistryStore {
 	}
 
 	private McpServerResponse toResponse(McpServer server) {
-		return McpServerResponse.from(server, tools.countByServerIdAndRemovedAtIsNull(server.getId()));
+		return toResponse(server, List.of());
+	}
+
+	private McpServerResponse toResponse(McpServer server, List<McpTool> reset) {
+		return McpServerResponse.from(server, tools.countByServerIdAndRemovedAtIsNull(server.getId()),
+				reset.stream().map(McpTool::getQualifiedName).toList());
+	}
+
+	private static List<Object> destinationOf(McpServer server) {
+		return List.of(server.getBaseUrl(), server.getEndpointPath(),
+				Objects.toString(server.getAuthHeaderName(), ""));
 	}
 
 	private static List<Object> connectionOf(McpServer server) {
