@@ -1,0 +1,4 @@
+# Only for tests that start the application without keys. Must never be set in src/main.
+mcphub:
+  startup-checks:
+    enabled: false

@@ -1,0 +1,29 @@
+package com.ayushstwt.mcphub.dto;
+
+import java.time.Instant;
+import java.util.Map;
+
+import com.ayushstwt.mcphub.entity.McpTool;
+import io.swagger.v3.oas.annotations.media.Schema;
+
+/** Title, description and schema come from the remote server and are untrusted. */
+public record McpToolResponse(
+		@Schema(example = "10") Long id,
+		@Schema(example = "1") Long serverId,
+		@Schema(example = "weather.get_forecast") String qualifiedName,
+		@Schema(example = "get_forecast") String name,
+		@Schema(example = "Get forecast") String title,
+		@Schema(example = "Returns the forecast for a city") String description,
+		@Schema(example = "false") boolean descriptionTruncated,
+		@Schema(example = "{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"}}}")
+		Map<String, Object> inputSchema,
+		Instant discoveredAt) {
+
+	/** Needs the tool's server to be loaded. */
+	public static McpToolResponse from(McpTool tool) {
+		return new McpToolResponse(tool.getId(), tool.getServer().getId(),
+				tool.getServer().getSlug() + "." + tool.getName(), tool.getName(), tool.getTitle(),
+				tool.getDescription(), tool.isDescriptionTruncated(), tool.getInputSchema(), tool.getDiscoveredAt());
+	}
+
+}

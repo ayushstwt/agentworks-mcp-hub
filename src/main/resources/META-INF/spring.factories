@@ -1,0 +1,2 @@
+org.springframework.context.ApplicationListener=com.ayushstwt.mcphub.config.StartupKeyCheck
+org.springframework.boot.diagnostics.FailureAnalyzer=com.ayushstwt.mcphub.config.InvalidStartupKeyFailureAnalyzer

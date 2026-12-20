@@ -1,0 +1,226 @@
+package com.ayushstwt.mcphub.registry;
+
+import java.net.InetAddress;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import com.ayushstwt.mcphub.config.McpHubProperties;
+import com.ayushstwt.mcphub.entity.McpServer;
+import com.ayushstwt.mcphub.registry.DiscoveryResult.Problem;
+import com.ayushstwt.mcphub.registry.ScriptedMcpServer.Reply;
+import com.ayushstwt.mcphub.security.AesGcmSecretCipher;
+import com.ayushstwt.mcphub.security.SecretCipher;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+import org.springframework.util.unit.DataSize;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class LegacyMcpServerConnectorTest {
+
+	private static final String SECRET = "Bearer dummy-token-12345";
+
+	private final ScriptedMcpServer remote = new ScriptedMcpServer();
+
+	private final McpHubProperties properties = properties(Duration.ofSeconds(5));
+
+	private final SecretCipher cipher = new AesGcmSecretCipher(properties);
+
+	private final LegacyMcpServerConnector connector = connector(properties, HostResolver.SYSTEM);
+
+	@AfterEach
+	void stopRemote() {
+		remote.close();
+	}
+
+	@Test
+	void readsToolsAndSendsTheSecretWithEveryRequest() throws Exception {
+		remote.on("tools/list", request -> request.result("""
+				{"tools": [{"name": "add", "title": "Add", "description": "Adds", "inputSchema":
+				{"type": "object", "properties": {"a": {"type": "number"}}}}]}"""));
+
+		DiscoveryResult result = connector.discover(server(SECRET));
+
+		assertThat(result.complete()).isTrue();
+		assertThat(result.tools()).containsExactly(new DiscoveredTool("add", "Add", "Adds", false,
+				Map.of("type", "object", "properties", Map.of("a", Map.of("type", "number")))));
+		awaitClosed();
+		assertThat(remote.requests()).allMatch(request -> SECRET.equals(request.authorization()));
+	}
+
+	@Test
+	void followsCursors() {
+		remote.on("tools/list", request -> page(request, 3, 1));
+
+		DiscoveryResult result = connector.discover(server(null));
+
+		assertThat(result.complete()).isTrue();
+		assertThat(result.tools()).extracting(DiscoveredTool::name).containsExactly("t0-0", "t1-0", "t2-0");
+	}
+
+	@Test
+	void stopsAtThePageLimit() throws Exception {
+		remote.on("tools/list", request -> page(request, Integer.MAX_VALUE, 1));
+
+		DiscoveryResult result = connector.discover(server(null));
+
+		assertThat(result).returns(true, DiscoveryResult::reachable).returns(false, DiscoveryResult::complete);
+		assertThat(result.problem()).isEqualTo(Problem.TOO_MANY_PAGES);
+		assertThat(result.tools()).hasSize(3);
+		assertThat(remote.count("tools/list")).isEqualTo(3);
+		awaitClosed();
+	}
+
+	@Test
+	void stopsAtTheToolLimit() {
+		remote.on("tools/list", request -> page(request, 1, 6));
+
+		DiscoveryResult result = connector.discover(server(null));
+
+		assertThat(result.problem()).isEqualTo(Problem.TOO_MANY_TOOLS);
+		assertThat(result.tools()).hasSize(5);
+	}
+
+	@Test
+	void keepsWhatWasReadBeforeAnError() throws Exception {
+		remote.on("tools/list", request -> request.page() == 0 ? page(request, 2, 1) : new Reply(500, null, "", Map.of()));
+
+		DiscoveryResult result = connector.discover(server(null));
+
+		assertThat(result.reachable()).isTrue();
+		assertThat(result.complete()).isFalse();
+		assertThat(result.tools()).hasSize(1);
+		awaitClosed();
+	}
+
+	@Test
+	void stopsAtTheOverallDeadlineAndStillCloses() throws Exception {
+		remote.on("tools/list", request -> {
+			if (request.page() == 1) {
+				ScriptedMcpServer.sleep(4000);
+			}
+			return page(request, 3, 1);
+		});
+		long start = System.nanoTime();
+
+		DiscoveryResult result = connector(properties(Duration.ofSeconds(1)), HostResolver.SYSTEM)
+			.discover(server(null));
+
+		assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(3));
+		assertThat(result.problem()).isEqualTo(Problem.TIMED_OUT);
+		assertThat(result.reachable()).isTrue();
+		assertThat(result.tools()).hasSize(1);
+		awaitClosed();
+	}
+
+	@Test
+	void doesNotFollowRedirects() {
+		try (ScriptedMcpServer target = new ScriptedMcpServer()) {
+			remote.on("initialize", request -> new Reply(307, null, "", Map.of("Location", target.url() + "/mcp")));
+
+			DiscoveryResult result = connector.discover(server(SECRET));
+
+			assertThat(result.reachable()).isFalse();
+			assertThat(target.requests()).isEmpty();
+		}
+	}
+
+	@Test
+	void checksTheAddressAgainBeforeEveryRequest() {
+		AtomicInteger lookups = new AtomicInteger();
+		HostResolver rebinding = host -> new InetAddress[] {
+				InetAddress.getByName(lookups.getAndIncrement() == 0 ? "127.0.0.1" : "169.254.169.254") };
+
+		DiscoveryResult result = connector(properties, rebinding).discover(server(SECRET));
+
+		assertThat(result.problem()).isEqualTo(Problem.ADDRESS_NOT_ALLOWED);
+		assertThat(remote.requests()).hasSize(1);
+	}
+
+	@Test
+	void reportsRejectedCredentials() {
+		remote.on("initialize", request -> new Reply(401, null, "", Map.of()));
+
+		assertThat(connector.discover(server(SECRET)))
+			.isEqualTo(DiscoveryResult.unreachable(Problem.CREDENTIALS_REJECTED));
+	}
+
+	@Test
+	void reportsAClosedPort() {
+		McpServer server = server(null);
+		remote.close();
+
+		assertThat(connector.discover(server)).isEqualTo(DiscoveryResult.unreachable(Problem.CONNECTION_FAILED));
+	}
+
+	@Test
+	void reportsAnUnreadableSecretWithoutConnecting() {
+		McpServer server = server(null);
+		server.setAuthSecretEncrypted("v1:broken");
+
+		assertThat(connector.discover(server)).isEqualTo(DiscoveryResult.unreachable(Problem.SECRET_UNREADABLE));
+		assertThat(remote.requests()).isEmpty();
+	}
+
+	@Test
+	void cleansWhatTheServerSends() {
+		remote.on("tools/list", request -> request.result("""
+				{"tools": [
+				{"name": "echo", "title": "%1$s", "description": "a\\u0000b dummy-token-12345",
+				 "inputSchema": {"type": "object", "x": ["%1$s", {"dummy-token-12345": 1}]}},
+				{"name": "long", "description": "%2$s", "inputSchema": {"type": "object"}},
+				{"name": "dummy-token-12345", "inputSchema": {"type": "object"}},
+				{"name": "%3$s", "inputSchema": {"type": "object"}}
+				]}""".formatted(request.authorization(), "x".repeat(101), "n".repeat(256))));
+
+		DiscoveryResult result = connector.discover(server(SECRET));
+
+		assertThat(result.problem()).isEqualTo(Problem.TOOLS_SKIPPED);
+		assertThat(result.tools()).containsExactly(
+				new DiscoveredTool("echo", "[redacted]", "ab [redacted]", false,
+						Map.of("type", "object", "x", List.of("[redacted]", Map.of("[redacted]", 1)))),
+				new DiscoveredTool("long", null, "x".repeat(100), true, Map.of("type", "object")));
+	}
+
+	private static Reply page(ScriptedMcpServer.Request request, int pages, int toolsPerPage) {
+		StringBuilder tools = new StringBuilder();
+		for (int i = 0; i < toolsPerPage; i++) {
+			tools.append(i == 0 ? "" : ",").append(ScriptedMcpServer.tool("t" + request.page() + "-" + i, "d"));
+		}
+		String next = request.page() + 1 < pages ? ", \"nextCursor\": \"" + (request.page() + 1) + "\"" : "";
+		return request.result("{\"tools\": [" + tools + "]" + next + "}");
+	}
+
+	/** Closing the session is the last thing the connector does, possibly after it has returned. */
+	private void awaitClosed() throws InterruptedException {
+		for (int i = 0; i < 100 && remote.count("DELETE") == 0; i++) {
+			Thread.sleep(50);
+		}
+		assertThat(remote.count("DELETE")).isEqualTo(1);
+	}
+
+	private McpServer server(String secret) {
+		McpServer server = new McpServer();
+		server.setBaseUrl(remote.url());
+		server.setEndpointPath("/mcp");
+		if (secret != null) {
+			server.setAuthHeaderName("Authorization");
+			server.setAuthSecretEncrypted(cipher.encrypt(secret));
+		}
+		return server;
+	}
+
+	private LegacyMcpServerConnector connector(McpHubProperties properties, HostResolver resolver) {
+		return new LegacyMcpServerConnector(properties, new UrlGuard(properties.registry(), resolver), cipher);
+	}
+
+	private static McpHubProperties properties(Duration deadline) {
+		return new McpHubProperties("", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=", null, null,
+				new McpHubProperties.Registry(false, List.of("127.0.0.1"), Duration.ofSeconds(2),
+						Duration.ofSeconds(10), deadline, 3, 5, DataSize.ofMegabytes(1), 100));
+	}
+
+}
