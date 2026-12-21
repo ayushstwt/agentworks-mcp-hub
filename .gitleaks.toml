@@ -1,0 +1,16 @@
+minVersion = "v8.25.0"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "The dummy secret key of the tests, only below src/test"
+# Without a target rule, "gitleaks dir" would skip every file below src/test and ignore the condition.
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''(^|/)src/test/''']
+regexes = [
+    '''^MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=$''',
+    # The same key after gitleaks has decoded the base64.
+    '''^0123456789abcdef0123456789abcdef$''',
+]

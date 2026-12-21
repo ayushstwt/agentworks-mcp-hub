@@ -467,6 +467,9 @@ could send an email twice, so it reports a failure instead.
 
 ## Security
 
+The repository is scanned for secrets in CI.
+Private vulnerability reporting is enabled.
+
 ### Keys
 
 - The application refuses to start without a valid admin key and secret key. This check happens before it touches Docker

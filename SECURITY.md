@@ -6,19 +6,16 @@ There are no releases yet. Security fixes go to the `main` branch, so please che
 
 ## Reporting a vulnerability
 
-Please do not open a public issue. Report it privately on GitHub:
-[Report a vulnerability](https://github.com/ayushstwt/agentworks-mcp-hub/security/advisories/new).
+Please do not open a public issue. Report it privately on GitHub: [Report a vulnerability](https://github.com/ayushstwt/agentworks-mcp-hub/security/advisories/new).
 
 Helpful details:
 
-- what an attacker can do, and what access they need for it,
-- the steps to reproduce it, with the commit you used,
-- the settings that matter, such as strict mode. Leave out real keys and secrets.
+* what an attacker can do, and what access they need for it,
+* the steps to reproduce it, with the commit you used,
+* the settings that matter, such as strict mode. Leave out real keys and secrets.
 
-You will get an answer in the advisory. Please give us time for a fix before you publish anything.
+You will get a first reply in the advisory within 7 days. Please give us up to 90 days to fix the problem before you publish anything.
 
 ## Already known
 
-The README lists the [known limits](README.md#known-limits) and explains the [security design](README.md#security). A way
-around one of these protections is a vulnerability. A limit that is described there is not, but ideas for it are welcome as
-an issue.
+The README lists the [known limits](https://github.com/ayushstwt/agentworks-mcp-hub/blob/main/README.md#known-limits) and explains the [security design](https://github.com/ayushstwt/agentworks-mcp-hub/blob/main/README.md#security). A way around one of these protections is a vulnerability. A limit that is described there is not, but ideas for it are welcome as an issue.
