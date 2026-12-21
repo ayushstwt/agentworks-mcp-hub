@@ -26,12 +26,14 @@ public record McpHubProperties(
 		@DefaultValue Docs docs,
 		@DefaultValue Cors cors,
 		@Valid @DefaultValue Registry registry,
-		@Valid @DefaultValue Runs runs) {
+		@Valid @DefaultValue Runs runs,
+		@Valid @DefaultValue Approvals approvals) {
 
 	/** Leaves out the keys. */
 	@Override
 	public String toString() {
-		return "McpHubProperties[docs=" + docs + ", cors=" + cors + ", registry=" + registry + ", runs=" + runs + "]";
+		return "McpHubProperties[docs=" + docs + ", cors=" + cors + ", registry=" + registry + ", runs=" + runs
+				+ ", approvals=" + approvals + "]";
 	}
 
 	public record Docs(@Name("public") @DefaultValue("false") boolean isPublic) {
@@ -56,7 +58,10 @@ public record McpHubProperties(
 	 * Limits of agent runs. The upper bounds are fixed.
 	 *
 	 * @param maxSteps model calls per run; an agent can only lower it
-	 * @param staleAfter age after which a run that is still RUNNING at startup counts as interrupted
+	 * @param timeout time for a whole run, without the time it waits for approvals
+	 * @param toolTimeout time for one tool call
+	 * @param staleAfter time after which a run that is still RUNNING counts as interrupted
+	 * @param sweepInterval how often such runs are looked for
 	 */
 	public record Runs(
 			@Min(1) @Max(25) @DefaultValue("8") int maxSteps,
@@ -66,13 +71,32 @@ public record McpHubProperties(
 			@Min(1) @Max(100_000) @DefaultValue("8000") int maxToolResultChars,
 			@Min(1) @Max(32_000) @DefaultValue("8000") int maxMessageChars,
 			@DefaultValue("true") boolean storeContent,
-			@NotNull @DefaultValue("15m") Duration staleAfter) {
+			@NotNull @DefaultValue("15m") Duration staleAfter,
+			@NotNull @DurationMin(millis = 1) @DurationMax(minutes = 5) @DefaultValue("30s") Duration toolTimeout,
+			@NotNull @DurationMin(millis = 100) @DefaultValue("1m") Duration sweepInterval) {
 
 		@AssertTrue(message = "must be longer than the run timeout")
 		public boolean isStaleAfterLongerThanTimeout() {
 			return staleAfter == null || timeout == null || staleAfter.compareTo(timeout) > 0;
 		}
 
+	}
+
+	/**
+	 * Limits of approvals. The upper bounds are fixed.
+	 *
+	 * @param expiry time to decide, and after that time to find a free slot for going on
+	 * @param maxPending for all agents together
+	 * @param maxArgumentsChars calls with longer arguments are denied without asking
+	 * @param maxStateChars size of the saved conversation of a paused run
+	 */
+	public record Approvals(
+			@NotNull @DurationMin(millis = 1) @DurationMax(hours = 24) @DefaultValue("30m") Duration expiry,
+			@Min(1) @Max(10_000) @DefaultValue("100") int maxPending,
+			@Min(1) @Max(10_000) @DefaultValue("20") int maxPendingPerAgent,
+			@Min(1) @Max(32_000) @DefaultValue("4000") int maxArgumentsChars,
+			@Min(1) @Max(10_000_000) @DefaultValue("2000000") int maxStateChars,
+			@NotNull @DurationMin(millis = 100) @DefaultValue("1m") Duration sweepInterval) {
 	}
 
 }

@@ -19,8 +19,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.util.unit.DataSize;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class LegacyMcpServerConnectorTest {
+
+	private static final Duration TOOL_TIMEOUT = Duration.ofSeconds(3);
 
 	private static final String SECRET = "Bearer dummy-token-12345";
 
@@ -115,6 +118,40 @@ class LegacyMcpServerConnectorTest {
 		assertThat(result.reachable()).isTrue();
 		assertThat(result.tools()).hasSize(1);
 		awaitClosed();
+	}
+
+	@Test
+	void toolCallsHaveTheirOwnTimeout() {
+		AtomicInteger delay = new AtomicInteger(1500);
+		remote.on("tools/call", request -> {
+			ScriptedMcpServer.sleep(delay.get());
+			return request.result("{\"content\": [{\"type\": \"text\", \"text\": \"ok\"}]}");
+		});
+		McpHubProperties impatient = properties(Duration.ofSeconds(5), Duration.ofSeconds(1));
+		try (McpSession session = connector(impatient, HostResolver.SYSTEM).open(server(null))) {
+			assertThat(session.callTool("slow", Map.of()).text()).as("longer than the read timeout").isEqualTo("ok");
+			delay.set(6000);
+			long start = System.nanoTime();
+
+			assertThatThrownBy(() -> session.callTool("slow", Map.of())).isInstanceOf(RuntimeException.class);
+
+			assertThat(Duration.ofNanos(System.nanoTime() - start)).isBetween(TOOL_TIMEOUT.minusMillis(500),
+					TOOL_TIMEOUT.plusSeconds(2));
+			assertThat(remote.count("tools/call")).as("never repeated").isEqualTo(2);
+		}
+	}
+
+	@Test
+	void readingToolsInASessionIsLimitedByTheDiscoveryTimeout() {
+		remote.on("tools/list", request -> {
+			ScriptedMcpServer.sleep(4000);
+			return page(request, 1, 1);
+		});
+		try (McpSession session = connector(properties(Duration.ofSeconds(1)), HostResolver.SYSTEM)
+			.open(server(null))) {
+			assertThatThrownBy(session::readTools).isInstanceOf(McpConnectionException.class)
+				.hasMessage(Problem.TIMED_OUT.getMessage());
+		}
 	}
 
 	@Test
@@ -263,6 +300,8 @@ class LegacyMcpServerConnectorTest {
 		return new McpHubProperties("", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=", null, null,
 				new McpHubProperties.Registry(false, List.of("127.0.0.1"), Duration.ofSeconds(2),
 						readTimeout, deadline, 3, 5, DataSize.ofMegabytes(1), 100),
+				new McpHubProperties.Runs(8, 50, Duration.ofSeconds(120), 4, 8000, 8000, true,
+						Duration.ofMinutes(15), TOOL_TIMEOUT, Duration.ofMinutes(1)),
 				null);
 	}
 

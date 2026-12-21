@@ -65,8 +65,8 @@ public class McpToolController {
 	}
 
 	@Operation(summary = "Set the risk level of a tool",
-			description = "Only SAFE tools can be given to an agent. With any other level the tool is taken away from "
-					+ "all agents. The level goes back to UNCLASSIFIED when the tool's definition or its server's "
+			description = "SAFE tools run without asking, SENSITIVE tools need an approval for every call. An "
+					+ "UNCLASSIFIED tool is taken away from all agents. The level goes back to UNCLASSIFIED when the tool's definition or its server's "
 					+ "address changes.")
 	@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Classified",
 			useReturnTypeSchema = true, content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,

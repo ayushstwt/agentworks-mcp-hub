@@ -76,8 +76,8 @@ public class AgentController {
 			  "errorCode": "E019",
 			  "data": null,
 			  "errors": [
-			    {"field": "11", "message": "is UNCLASSIFIED, only SAFE tools can be used"},
-			    {"field": "12", "message": "is SENSITIVE and would need approval, which comes in a later phase"}
+			    {"field": "11", "message": "is UNCLASSIFIED, only SAFE and SENSITIVE tools can be used"},
+			    {"field": "12", "message": "does not exist"}
 			  ],
 			  "path": "/api/v1/agents/1/tools",
 			  "timestamp": "2026-01-15T10:15:30Z"
@@ -131,8 +131,8 @@ public class AgentController {
 	}
 
 	@Operation(summary = "Replace the tools an agent may use",
-			description = "Only SAFE tools that their server still offers are accepted. If one tool is rejected, "
-					+ "nothing changes, and errors has the id of each rejected tool in field.")
+			description = "Only SAFE and SENSITIVE tools that their server still offers are accepted. If one tool is "
+					+ "rejected, nothing changes, and errors has the id of each rejected tool in field.")
 	@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Replaced",
 			useReturnTypeSchema = true, content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
 					examples = @ExampleObject(TOOLS_EXAMPLE)))

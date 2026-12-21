@@ -3,6 +3,7 @@ package com.ayushstwt.mcphub.controller;
 import java.net.URI;
 import java.util.List;
 
+import com.ayushstwt.mcphub.constants.RunStatus;
 import com.ayushstwt.mcphub.dto.AgentRunRequest;
 import com.ayushstwt.mcphub.dto.AgentRunResponse;
 import com.ayushstwt.mcphub.dto.ApiResponse;
@@ -74,6 +75,33 @@ public class AgentRunController {
 			  "timestamp": "2026-01-15T10:16:00Z"
 			}""";
 
+	private static final String PAUSED_EXAMPLE = """
+			{
+			  "status": "success",
+			  "message": "Run is waiting for approval",
+			  "data": {
+			    "id": 100, "agentId": 1, "status": "AWAITING_APPROVAL",
+			    "inputMessage": "Mail the result to test@example.com", "finalAnswer": null, "errorCode": null,
+			    "promptTokens": 210, "completionTokens": 31,
+			    "startedAt": "2026-01-15T10:15:30Z", "finishedAt": null,
+			    "steps": [
+			      {"seq": 1, "type": "MODEL_CALL", "toolId": null, "toolName": null, "outcome": "SUCCESS",
+			       "durationMs": 640, "recordedAt": "2026-01-15T10:15:31Z"},
+			      {"seq": 2, "type": "APPROVAL_REQUESTED", "toolId": 11, "toolName": "mail.send_email",
+			       "outcome": "PENDING", "durationMs": 0, "recordedAt": "2026-01-15T10:15:31Z"}
+			    ],
+			    "pendingApprovalIds": [7],
+			    "approvals": [
+			      {"id": 7, "runId": 100, "agentId": 1, "status": "PENDING", "toolId": 11,
+			       "toolName": "mail.send_email", "serverSlug": "mail",
+			       "arguments": "{\\"to\\":\\"test@example.com\\"}", "argumentsRedacted": false,
+			       "requestedAt": "2026-01-15T10:15:31Z", "expiresAt": "2026-01-15T10:45:31Z",
+			       "decidedAt": null, "decidedBy": null, "decisionReason": null, "executedAt": null}
+			    ]
+			  },
+			  "timestamp": "2026-01-15T10:15:31Z"
+			}""";
+
 	private static final String BUSY_EXAMPLE = """
 			{
 			  "status": "error",
@@ -98,10 +126,13 @@ public class AgentRunController {
 
 	@Operation(summary = "Run an agent and wait for the result",
 			description = "Once a run has started, the answer is always 201: check status and errorCode. The steps come "
-					+ "without arguments and results, which are part of GET /api/v1/runs/{runId}.")
-	@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "201", description = "The run is over",
+					+ "without arguments and results, which are part of GET /api/v1/runs/{runId}. If the status is "
+					+ "AWAITING_APPROVAL, the run goes on in the background once the approvals in "
+					+ "pendingApprovalIds are decided.")
+	@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "201", description = "The run is over or paused",
 			useReturnTypeSchema = true, content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
-					examples = @ExampleObject(FINISHED_EXAMPLE)))
+					examples = { @ExampleObject(name = "Finished", value = FINISHED_EXAMPLE),
+							@ExampleObject(name = "Waiting for approval", value = PAUSED_EXAMPLE) }))
 	@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "429", description = "Too many runs",
 			content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE, examples = @ExampleObject(BUSY_EXAMPLE)))
 	@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "503",
@@ -112,7 +143,8 @@ public class AgentRunController {
 			@Valid @RequestBody AgentRunRequest request) {
 		AgentRunResponse run = runService.run(id, request);
 		return ResponseEntity.created(URI.create("/api/v1/runs/" + run.id()))
-			.body(ApiResponse.success("Run finished with status " + run.status(), run));
+			.body(ApiResponse.success(run.status() == RunStatus.AWAITING_APPROVAL ? "Run is waiting for approval"
+					: "Run finished with status " + run.status(), run));
 	}
 
 	@Operation(summary = "List the runs of an agent", description = "Newest first, without steps.")
@@ -133,6 +165,13 @@ public class AgentRunController {
 	@GetMapping("/runs/{runId}")
 	public ResponseEntity<ApiResponse<AgentRunResponse>> get(@PathVariable Long runId) {
 		return ResponseEntity.ok(ApiResponse.success("Run retrieved", runService.get(runId)));
+	}
+
+	@Operation(summary = "Cancel a run that waits for approval",
+			description = "Its pending approvals are cancelled too. Fails with E031 for any other run.")
+	@PostMapping("/runs/{runId}/cancel")
+	public ResponseEntity<ApiResponse<AgentRunResponse>> cancel(@PathVariable Long runId) {
+		return ResponseEntity.ok(ApiResponse.success("Run cancelled", runService.cancel(runId)));
 	}
 
 }

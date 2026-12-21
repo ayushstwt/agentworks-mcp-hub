@@ -14,7 +14,7 @@ import lombok.Getter;
 import lombok.Setter;
 import org.hibernate.annotations.SQLRestriction;
 
-/** One model call or tool call of a run. Outlives the tool, so only the id of {@link #getTool()} may be used. */
+/** One model call, tool call or approval event of a run. Outlives the tool, so only the id of {@link #getTool()} may be used. */
 @Getter
 @Setter
 @Entity
@@ -30,7 +30,7 @@ public class AgentRunStep extends BaseEntity {
 	private int seq;
 
 	@Enumerated(EnumType.STRING)
-	@Column(nullable = false, length = 16)
+	@Column(nullable = false, length = 32)
 	private RunStepType type;
 
 	/** Null for model calls and for names that are not a tool of the agent. */

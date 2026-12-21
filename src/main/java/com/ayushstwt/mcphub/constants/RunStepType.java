@@ -1,8 +1,8 @@
 package com.ayushstwt.mcphub.constants;
 
-/** What a step of a run did. */
+/** What happened in a step of a run. */
 public enum RunStepType {
 
-	MODEL_CALL, TOOL_CALL
+	MODEL_CALL, TOOL_CALL, APPROVAL_REQUESTED, APPROVAL_DECIDED
 
 }

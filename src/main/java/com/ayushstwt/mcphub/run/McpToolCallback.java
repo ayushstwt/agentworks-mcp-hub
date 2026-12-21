@@ -3,6 +3,7 @@ package com.ayushstwt.mcphub.run;
 import java.util.Map;
 
 import com.ayushstwt.mcphub.entity.McpTool;
+import com.ayushstwt.mcphub.exception.ServiceException;
 import com.ayushstwt.mcphub.registry.McpSession;
 import com.ayushstwt.mcphub.registry.McpSession.ToolResult;
 import lombok.Getter;
@@ -13,6 +14,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.ai.tool.metadata.ToolMetadata;
 import org.springframework.ai.util.json.schema.JsonSchemaUtils;
 
 /**
@@ -40,13 +42,17 @@ class McpToolCallback implements ToolCallback {
 
 	private final Redactor redactor;
 
+	private final ApprovalGate gate;
+
 	private final int maxResultChars;
 
-	McpToolCallback(McpTool tool, McpSession session, RunTrace trace, Redactor redactor, int maxResultChars) {
+	McpToolCallback(McpTool tool, McpSession session, RunTrace trace, Redactor redactor, ApprovalGate gate,
+			int maxResultChars) {
 		this.tool = tool;
 		this.session = session;
 		this.trace = trace;
 		this.redactor = redactor;
+		this.gate = gate;
 		this.maxResultChars = maxResultChars;
 		String description = tool.getDescription();
 		this.toolDefinition = ToolDefinition.builder()
@@ -57,13 +63,35 @@ class McpToolCallback implements ToolCallback {
 			.build();
 	}
 
-	Long toolId() {
-		return tool.getId();
+	/** As it was when the run was started or resumed. */
+	McpTool tool() {
+		return tool;
 	}
 
-	/** Only throws if the run has ended. The model gets a fixed text for every failure. */
+	@Override
+	public ToolMetadata getToolMetadata() {
+		return new CatalogToolMetadata(tool.getRiskLevel());
+	}
+
+	/**
+	 * Refuses calls that the gate has no permit for. Only throws if the run has ended or its agent
+	 * was disabled. The model gets a fixed text for every failure.
+	 */
 	@Override
 	public String call(String input) {
+		trace.checkRunning();
+		String refusal;
+		try {
+			refusal = gate.redeem(tool.getId(), input);
+		}
+		catch (ServiceException ex) {
+			trace.denied(tool.getId(), toolDefinition.name(), input, ex.getErrorMessage().getMessage());
+			throw ex;
+		}
+		if (refusal != null) {
+			trace.denied(tool.getId(), toolDefinition.name(), input, refusal);
+			return refusal;
+		}
 		trace.beginToolCall(tool.getId(), toolDefinition.name(), input);
 		Map<String, Object> arguments;
 		try {

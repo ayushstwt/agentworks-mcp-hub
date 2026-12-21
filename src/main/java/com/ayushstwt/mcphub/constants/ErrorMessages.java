@@ -35,6 +35,12 @@ public enum ErrorMessages {
 	E024(HttpStatus.BAD_GATEWAY, "The model provider rejected the request or gave no usable reply"),
 	E025(HttpStatus.BAD_GATEWAY, "An MCP server of the agent could not be used"),
 	E026(HttpStatus.INTERNAL_SERVER_ERROR, "The run was interrupted before it finished"),
+	E027(HttpStatus.NOT_FOUND, "Approval with id %s not found"),
+	E028(HttpStatus.CONFLICT, "The approval was already decided or cancelled"),
+	E029(HttpStatus.CONFLICT, "The approval expired"),
+	E030(HttpStatus.TOO_MANY_REQUESTS, "Too many approvals are pending"),
+	E031(HttpStatus.CONFLICT, "The run is not waiting for an approval"),
+	E032(HttpStatus.INTERNAL_SERVER_ERROR, "The state of the paused run is too large or cannot be read"),
 	INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred");
 
 	private final HttpStatus httpStatus;

@@ -92,15 +92,19 @@ class AgentApiTest {
 
 	@Test
 	void everythingNeedsTheAdminKey() {
-		for (String path : List.of(AGENTS, AGENTS + "/1", AGENTS + "/1/runs", "/api/v1/runs/1")) {
+		for (String path : List.of(AGENTS, AGENTS + "/1", AGENTS + "/1/runs", "/api/v1/runs/1", "/api/v1/approvals",
+				"/api/v1/approvals/1")) {
 			assertThat(client.send("GET", path, null, null).statusCode()).as(path).isEqualTo(401);
 		}
 		assertThat(client.send("POST", AGENTS + "/1/runs", "{\"message\": \"x\"}", null).statusCode()).isEqualTo(401);
+		assertThat(client.send("POST", "/api/v1/approvals/1/decision", "{\"decision\": \"APPROVE\"}", null)
+			.statusCode()).isEqualTo(401);
+		assertThat(client.send("POST", "/api/v1/runs/1/cancel", null, null).statusCode()).isEqualTo(401);
 		assertThat(client.send("PUT", "/api/v1/tools/1/risk", "{}", null).statusCode()).isEqualTo(401);
 	}
 
 	@Test
-	void onlySafeToolsCanBeAttached() {
+	void onlyClassifiedToolsCanBeAttached() {
 		long add = hub.toolId(server, "add");
 		long sub = hub.toolId(server, "sub");
 		long agent = hub.agent("");
@@ -115,10 +119,11 @@ class AgentApiTest {
 		hub.classify(sub, "SENSITIVE");
 		HttpResponse<String> mixed = hub.attach(agent, add, sub, 999999);
 		assertError(mixed, 409, "E019");
-		assertThat(json(mixed).get("errors").size()).isEqualTo(2);
-		assertThat(json(mixed).at("/errors/0/message").asString()).contains("approval", "later phase");
-		assertThat(json(mixed).at("/errors/1/message").asString()).isEqualTo("does not exist");
+		assertThat(json(mixed).get("errors").size()).as("SENSITIVE is no problem").isEqualTo(1);
+		assertThat(json(mixed).at("/errors/0/message").asString()).isEqualTo("does not exist");
 		assertThat(hub.toolsOf(agent)).as("all or nothing").isEmpty();
+		assertThat(hub.attach(agent, add, sub).statusCode()).isEqualTo(200);
+		assertThat(hub.toolsOf(agent)).containsExactly(slug + ".add", slug + ".sub");
 
 		assertThat(hub.attach(agent, add, add).statusCode()).isEqualTo(200);
 		assertThat(hub.toolsOf(agent)).containsExactly(slug + ".add");
@@ -145,12 +150,15 @@ class AgentApiTest {
 	}
 
 	@Test
-	void aToolThatIsNoLongerSafeIsDetached() {
+	void onlyAnUnclassifiedToolIsDetached() {
 		long first = hub.agentWith(server, "add", "sub");
 		long second = hub.agentWith(server, "add");
 
 		hub.classify(hub.toolId(server, "add"), "SENSITIVE");
+		assertThat(hub.toolsOf(first)).as("still attached").containsExactly(slug + ".add", slug + ".sub");
+		assertThat(hub.toolsOf(second)).containsExactly(slug + ".add");
 
+		hub.classify(hub.toolId(server, "add"), "UNCLASSIFIED");
 		assertThat(hub.toolsOf(first)).containsExactly(slug + ".sub");
 		assertThat(hub.toolsOf(second)).isEmpty();
 	}

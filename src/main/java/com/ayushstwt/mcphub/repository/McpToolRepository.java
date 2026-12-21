@@ -3,6 +3,7 @@ package com.ayushstwt.mcphub.repository;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 
 import com.ayushstwt.mcphub.entity.McpTool;
 import jakarta.persistence.LockModeType;
@@ -32,10 +33,18 @@ public interface McpToolRepository extends JpaRepository<McpTool, Long> {
 	@Query("""
 			select t from McpTool t join fetch t.server s
 			where t.id in (select a.tool.id from AgentTool a where a.agent.id = :agentId)
-			and t.removedAt is null and t.riskLevel = com.ayushstwt.mcphub.constants.ToolRiskLevel.SAFE
+			and t.removedAt is null and t.riskLevel <> com.ayushstwt.mcphub.constants.ToolRiskLevel.UNCLASSIFIED
 			order by s.id, t.id
 			""")
 	List<McpTool> findUsableByAgentId(Long agentId);
+
+	/** The tool with its server loaded, if the agent may use it right now. */
+	@Query("""
+			select t from McpTool t join fetch t.server s
+			where t.id = :toolId and t.id in (select a.tool.id from AgentTool a where a.agent.id = :agentId)
+			and t.removedAt is null and t.riskLevel <> com.ayushstwt.mcphub.constants.ToolRiskLevel.UNCLASSIFIED
+			""")
+	Optional<McpTool> findUsable(Long agentId, Long toolId);
 
 	long countByServerIdAndRemovedAtIsNull(Long serverId);
 

@@ -113,9 +113,8 @@ public class AgentService {
 			return "is no longer offered by its server";
 		}
 		return switch (tool.getRiskLevel()) {
-			case UNCLASSIFIED -> "is UNCLASSIFIED, only SAFE tools can be used";
-			case SENSITIVE -> "is SENSITIVE and would need approval, which comes in a later phase";
-			case SAFE -> tool.hasUsableName() ? null
+			case UNCLASSIFIED -> "is UNCLASSIFIED, only SAFE and SENSITIVE tools can be used";
+			case SAFE, SENSITIVE -> tool.hasUsableName() ? null
 					: "has a name that models cannot use: server slug and tool name together must be at most "
 							+ McpTool.MAX_QUALIFIED_NAME + " letters, digits, '_', '-' or '.'";
 		};

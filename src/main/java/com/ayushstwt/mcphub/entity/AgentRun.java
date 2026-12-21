@@ -48,6 +48,21 @@ public class AgentRun extends BaseEntity {
 	@Column(name = "completion_tokens", nullable = false)
 	private int completionTokens;
 
+	/** Model calls so far. */
+	@Column(name = "steps_used", nullable = false)
+	private int stepsUsed;
+
+	@Column(name = "tool_calls_used", nullable = false)
+	private int toolCallsUsed;
+
+	/** Without the time the run waited for approvals. Up to date when the run pauses or ends. */
+	@Column(name = "active_ms", nullable = false)
+	private long activeMs;
+
+	/** When the run started or was last resumed. Null while it waits. */
+	@Column(name = "running_since")
+	private Instant runningSince;
+
 	@Column(name = "started_at", nullable = false, updatable = false)
 	private Instant startedAt;
 

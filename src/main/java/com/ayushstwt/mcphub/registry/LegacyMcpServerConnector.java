@@ -82,7 +82,7 @@ public class LegacyMcpServerConnector implements McpServerConnector {
 	@Override
 	public McpSession open(McpServer server) {
 		String secret = secretOf(server);
-		McpSyncClient client = createClient(server, secret);
+		McpSyncClient client = createClient(server, secret, properties.runs().toolTimeout());
 		try {
 			client.initialize();
 			return new Session(server, secret, client);
@@ -103,7 +103,8 @@ public class LegacyMcpServerConnector implements McpServerConnector {
 		}
 	}
 
-	private McpSyncClient createClient(McpServer server, String secret) {
+	/** @param requestTimeout for every request after the first one; the SDK has only one per client */
+	private McpSyncClient createClient(McpServer server, String secret, Duration requestTimeout) {
 		McpHubProperties.Registry registry = properties.registry();
 		Duration closeTimeout = registry.readTimeout().compareTo(MAX_CLOSE_TIME) < 0 ? registry.readTimeout()
 				: MAX_CLOSE_TIME;
@@ -126,7 +127,7 @@ public class LegacyMcpServerConnector implements McpServerConnector {
 			})
 			.build();
 		return McpClient.sync(transport)
-			.requestTimeout(registry.readTimeout())
+			.requestTimeout(requestTimeout)
 			.initializationTimeout(registry.readTimeout())
 			.build();
 	}
@@ -183,11 +184,30 @@ public class LegacyMcpServerConnector implements McpServerConnector {
 		public DiscoveryResult readTools() {
 			Discovery discovery = new Discovery(server, secret);
 			discovery.markReachable();
+			CompletableFuture<DiscoveryResult> result = new CompletableFuture<>();
+			// The client's own timeout is meant for tool calls, so this one is watched from outside.
+			Thread worker = Thread.ofVirtual().name("mcp-tools-" + server.getId()).start(() -> {
+				try {
+					result.complete(discovery.stoppedBy(discovery.readTools(client)));
+				}
+				catch (Throwable ex) {
+					result.completeExceptionally(new McpConnectionException(problemOf(ex)));
+				}
+			});
 			try {
-				return discovery.stoppedBy(discovery.readTools(client));
+				return result.get(properties.registry().discoveryTimeout().toMillis(), TimeUnit.MILLISECONDS);
 			}
-			catch (RuntimeException ex) {
-				throw new McpConnectionException(problemOf(ex));
+			catch (TimeoutException ex) {
+				worker.interrupt();
+				throw new McpConnectionException(Problem.TIMED_OUT);
+			}
+			catch (InterruptedException ex) {
+				worker.interrupt();
+				Thread.currentThread().interrupt();
+				throw new McpConnectionException(Problem.TIMED_OUT);
+			}
+			catch (ExecutionException ex) {
+				throw (McpConnectionException) ex.getCause();
 			}
 		}
 
@@ -240,7 +260,7 @@ public class LegacyMcpServerConnector implements McpServerConnector {
 		public void run() {
 			McpSyncClient client = null;
 			try {
-				client = createClient(server, secret);
+				client = createClient(server, secret, properties.registry().readTimeout());
 				client.initialize();
 				markReachable();
 				result.complete(stoppedBy(readTools(client)));

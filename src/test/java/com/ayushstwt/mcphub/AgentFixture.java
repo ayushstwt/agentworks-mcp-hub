@@ -69,6 +69,48 @@ class AgentFixture {
 		return agent;
 	}
 
+	/** An agent with these tools, given as name and level. */
+	long agentWithLevels(long serverId, String... namesAndLevels) {
+		long agent = agent("");
+		long[] ids = new long[namesAndLevels.length / 2];
+		for (int i = 0; i < ids.length; i++) {
+			ids[i] = toolId(serverId, namesAndLevels[2 * i]);
+			assertThat(classify(ids[i], namesAndLevels[2 * i + 1]).statusCode()).isEqualTo(200);
+		}
+		assertThat(attach(agent, ids).statusCode()).isEqualTo(200);
+		return agent;
+	}
+
+	HttpResponse<String> decide(long approvalId, String decision) {
+		return client.post("/api/v1/approvals/" + approvalId + "/decision", "{\"decision\": \"" + decision + "\"}");
+	}
+
+	JsonNode approval(long id) {
+		return json(client.get("/api/v1/approvals/" + id)).get("data");
+	}
+
+	/** The ids of what has to be decided before the run can go on. */
+	static List<Long> pending(JsonNode run) {
+		return run.path("pendingApprovalIds").valueStream().map(JsonNode::asLong).toList();
+	}
+
+	/** Waits until the run has ended or is paused again, and returns it. */
+	JsonNode awaitEnd(long runId) {
+		JsonNode run = trace(runId);
+		for (int i = 0; i < 300 && (run.get("status").asString().equals("RUNNING")
+				|| (run.get("status").asString().equals("AWAITING_APPROVAL") && pending(run).isEmpty())); i++) {
+			try {
+				Thread.sleep(50);
+			}
+			catch (InterruptedException ex) {
+				Thread.currentThread().interrupt();
+				throw new IllegalStateException(ex);
+			}
+			run = trace(runId);
+		}
+		return run;
+	}
+
 	HttpResponse<String> attach(long agentId, long... toolIds) {
 		return client.put(AGENTS + "/" + agentId + "/tools", "{\"toolIds\": " + Arrays.toString(toolIds) + "}");
 	}

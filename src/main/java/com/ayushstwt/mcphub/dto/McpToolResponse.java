@@ -18,7 +18,7 @@ public record McpToolResponse(
 		@Schema(example = "false") boolean descriptionTruncated,
 		@Schema(example = "{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"}}}")
 		Map<String, Object> inputSchema,
-		@Schema(example = "UNCLASSIFIED", description = "Only SAFE tools can be given to an agent")
+		@Schema(example = "UNCLASSIFIED", description = "UNCLASSIFIED tools cannot be given to an agent")
 		ToolRiskLevel riskLevel,
 		Instant discoveredAt) {
 

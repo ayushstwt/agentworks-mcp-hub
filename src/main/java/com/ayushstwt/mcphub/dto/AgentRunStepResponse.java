@@ -1,5 +1,7 @@
 package com.ayushstwt.mcphub.dto;
 
+import java.time.Instant;
+
 import com.ayushstwt.mcphub.constants.RunStepType;
 import com.ayushstwt.mcphub.constants.StepOutcome;
 import com.ayushstwt.mcphub.entity.AgentRunStep;
@@ -15,16 +17,17 @@ public record AgentRunStepResponse(
 		@JsonInclude(JsonInclude.Include.NON_NULL) @Schema(example = "{\"a\":17,\"b\":25}") String arguments,
 		@JsonInclude(JsonInclude.Include.NON_NULL) @Schema(example = "42") String result,
 		@Schema(example = "SUCCESS") StepOutcome outcome,
-		@Schema(example = "35") long durationMs) {
+		@Schema(example = "35", description = "For a decision, the time it took") long durationMs,
+		@Schema(description = "When the step was over") Instant recordedAt) {
 
 	public static AgentRunStepResponse from(AgentRunStep step) {
 		return new AgentRunStepResponse(step.getSeq(), step.getType(),
 				step.getTool() == null ? null : step.getTool().getId(), step.getToolName(), step.getArguments(),
-				step.getResult(), step.getOutcome(), step.getDurationMs());
+				step.getResult(), step.getOutcome(), step.getDurationMs(), step.getCreatedOn());
 	}
 
 	public AgentRunStepResponse withoutTexts() {
-		return new AgentRunStepResponse(seq, type, toolId, toolName, null, null, outcome, durationMs);
+		return new AgentRunStepResponse(seq, type, toolId, toolName, null, null, outcome, durationMs, recordedAt);
 	}
 
 	/** Leaves out all texts. */

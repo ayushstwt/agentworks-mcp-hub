@@ -28,10 +28,16 @@ import org.springframework.context.annotation.Import;
 		"mcphub.runs.max-steps=5", "mcphub.runs.max-tool-calls=6", "mcphub.runs.timeout=20s",
 		"mcphub.runs.max-concurrent=4", "mcphub.runs.max-tool-result-chars=300", "mcphub.runs.max-message-chars=200",
 		"mcphub.runs.store-content=true", "mcphub.runs.stale-after=15m",
+		"mcphub.runs.tool-timeout=10s", "mcphub.runs.sweep-interval=1h",
+		"mcphub.approvals.expiry=5m", "mcphub.approvals.max-pending=100",
+		"mcphub.approvals.max-pending-per-agent=3", "mcphub.approvals.max-arguments-chars=200",
+		"mcphub.approvals.max-state-chars=100000",
+		// Tests start the sweeps themselves.
+		"mcphub.approvals.sweep-interval=1h",
 		"GROQ_API_KEY=" + HubTest.PROVIDER_KEY, "GROQ_MODEL=dummy-model",
 		// Nothing listens there, so no test can reach the real provider.
 		"spring.ai.openai.base-url=http://127.0.0.1:1/v1" })
-@interface HubTest {
+public @interface HubTest {
 
 	String ADMIN_KEY = "dummy-admin-key-for-tests-0123456789";
 

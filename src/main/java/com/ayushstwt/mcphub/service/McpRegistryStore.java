@@ -134,7 +134,7 @@ public class McpRegistryStore {
 		return toResponse(servers.saveAndFlush(server), reset);
 	}
 
-	/** Tools that are not SAFE are taken away from all agents. */
+	/** An UNCLASSIFIED tool is taken away from all agents. */
 	@Transactional
 	public McpToolResponse classify(Long toolId, ToolRiskLevel riskLevel) {
 		McpTool tool = tools.lockByIds(List.of(toolId))
@@ -144,7 +144,7 @@ public class McpRegistryStore {
 			.orElseThrow(() -> new ResourceNotFoundException(ErrorMessages.E017, toolId));
 		tool.setRiskLevel(riskLevel);
 		tools.saveAndFlush(tool);
-		if (riskLevel != ToolRiskLevel.SAFE) {
+		if (riskLevel == ToolRiskLevel.UNCLASSIFIED) {
 			agentTools.deleteByToolIds(List.of(toolId));
 		}
 		log.info("Tool {} of server {} was classified as {}", toolId, tool.getServer().getSlug(), riskLevel);

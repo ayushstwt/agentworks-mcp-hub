@@ -99,3 +99,12 @@ mcphub:
     max-message-chars: ${MCPHUB_RUNS_MAX_MESSAGE_CHARS:8000}
     store-content: ${MCPHUB_RUNS_STORE_CONTENT:true}
     stale-after: ${MCPHUB_RUNS_STALE_AFTER:15m}
+    tool-timeout: ${MCPHUB_RUNS_TOOL_TIMEOUT:30s}
+    sweep-interval: ${MCPHUB_RUNS_SWEEP_INTERVAL:1m}
+  approvals:
+    expiry: ${MCPHUB_APPROVALS_EXPIRY:30m}
+    max-pending: ${MCPHUB_APPROVALS_MAX_PENDING:100}
+    max-pending-per-agent: ${MCPHUB_APPROVALS_MAX_PENDING_PER_AGENT:20}
+    max-arguments-chars: ${MCPHUB_APPROVALS_MAX_ARGUMENTS_CHARS:4000}
+    max-state-chars: ${MCPHUB_APPROVALS_MAX_STATE_CHARS:2000000}
+    sweep-interval: ${MCPHUB_APPROVALS_SWEEP_INTERVAL:1m}

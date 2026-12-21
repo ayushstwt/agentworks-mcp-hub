@@ -3,6 +3,7 @@ package com.ayushstwt.mcphub.dto;
 import java.time.Instant;
 import java.util.List;
 
+import com.ayushstwt.mcphub.constants.ApprovalStatus;
 import com.ayushstwt.mcphub.constants.RunStatus;
 import com.ayushstwt.mcphub.entity.AgentRun;
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -21,17 +22,28 @@ public record AgentRunResponse(
 		Instant startedAt,
 		Instant finishedAt,
 		@JsonInclude(JsonInclude.Include.NON_NULL) @Schema(description = "Not part of lists")
-		List<AgentRunStepResponse> steps) {
+		List<AgentRunStepResponse> steps,
+		@JsonInclude(JsonInclude.Include.NON_EMPTY)
+		@Schema(description = "What has to be decided before the run goes on", example = "[7]")
+		List<Long> pendingApprovalIds,
+		@JsonInclude(JsonInclude.Include.NON_EMPTY)
+		@Schema(description = "All approvals of the run. Not part of lists") List<ApprovalResponse> approvals) {
 
-	public static AgentRunResponse from(AgentRun run, List<AgentRunStepResponse> steps) {
+	public static AgentRunResponse from(AgentRun run, List<AgentRunStepResponse> steps,
+			List<ApprovalResponse> approvals) {
+		List<Long> pending = approvals == null ? null
+				: approvals.stream()
+					.filter(approval -> approval.status() == ApprovalStatus.PENDING)
+					.map(ApprovalResponse::id)
+					.toList();
 		return new AgentRunResponse(run.getId(), run.getAgent().getId(), run.getStatus(), run.getInputMessage(),
 				run.getFinalAnswer(), run.getErrorCode(), run.getPromptTokens(), run.getCompletionTokens(),
-				run.getStartedAt(), run.getFinishedAt(), steps);
+				run.getStartedAt(), run.getFinishedAt(), steps, pending, approvals);
 	}
 
 	public AgentRunResponse withFinalAnswer(String answer) {
 		return new AgentRunResponse(id, agentId, status, inputMessage, answer, errorCode, promptTokens,
-				completionTokens, startedAt, finishedAt, steps);
+				completionTokens, startedAt, finishedAt, steps, pendingApprovalIds, approvals);
 	}
 
 	/** Leaves out all texts. */

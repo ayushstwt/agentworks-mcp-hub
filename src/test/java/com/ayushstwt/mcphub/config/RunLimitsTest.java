@@ -1,5 +1,7 @@
 package com.ayushstwt.mcphub.config;
 
+import java.time.Duration;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -26,9 +28,23 @@ class RunLimitsTest {
 	@ParameterizedTest
 	@ValueSource(strings = { "max-steps=0", "max-steps=26", "max-tool-calls=201", "timeout=11m", "timeout=0s",
 			"max-concurrent=33", "max-concurrent=0", "max-tool-result-chars=100001", "max-message-chars=32001",
-			"stale-after=120s" })
+			"stale-after=120s", "tool-timeout=0s", "tool-timeout=6m", "sweep-interval=0s" })
 	void rejectsValuesOutsideTheBounds(String property) {
 		context.withPropertyValues("mcphub.runs." + property).run(started -> assertThat(started).hasFailed());
+	}
+
+	@Test
+	void theDefaultsOfApprovalsAreValid() {
+		context.run(started -> assertThat(started.getBean(McpHubProperties.class).approvals())
+			.returns(Duration.ofMinutes(30), McpHubProperties.Approvals::expiry)
+			.returns(4000, McpHubProperties.Approvals::maxArgumentsChars));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "expiry=0s", "expiry=25h", "max-pending=0", "max-pending-per-agent=0",
+			"max-arguments-chars=32001", "max-state-chars=0", "sweep-interval=0s" })
+	void rejectsApprovalValuesOutsideTheBounds(String property) {
+		context.withPropertyValues("mcphub.approvals." + property).run(started -> assertThat(started).hasFailed());
 	}
 
 	@Configuration(proxyBeanMethods = false)
