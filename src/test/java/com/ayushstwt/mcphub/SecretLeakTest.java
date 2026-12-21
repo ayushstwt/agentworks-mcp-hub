@@ -28,7 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @HubTest
 @TestPropertySource(properties = { "logging.level.root=DEBUG", "mcphub.registry.read-timeout=3s",
 		"mcphub.registry.discovery-timeout=5s" })
-@ExtendWith(OutputCaptureExtension.class)
+@ExtendWith({ RestoreLogLevels.class, OutputCaptureExtension.class })
 class SecretLeakTest {
 
 	private static final String TOKEN = "dummy-leak-token-12345";

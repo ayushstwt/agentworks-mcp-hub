@@ -34,7 +34,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** The real model client against a local stand-in for the provider, with everything logged at DEBUG. */
 @HubTest
 @TestPropertySource(properties = { "logging.level.root=DEBUG", "spring.ai.openai.max-retries=0" })
-@ExtendWith(OutputCaptureExtension.class)
+@ExtendWith({ RestoreLogLevels.class, OutputCaptureExtension.class })
 class ModelProviderTest {
 
 	private static final Queue<Reply> REPLIES = new ConcurrentLinkedQueue<>();

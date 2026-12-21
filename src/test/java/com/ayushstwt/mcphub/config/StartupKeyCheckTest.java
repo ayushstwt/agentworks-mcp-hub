@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.util.stream.Stream;
 
 import com.ayushstwt.mcphub.McpHubApplication;
+import com.ayushstwt.mcphub.RestoreLogLevels;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -20,12 +21,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
-@ExtendWith(OutputCaptureExtension.class)
+@ExtendWith({ RestoreLogLevels.class, OutputCaptureExtension.class })
 class StartupKeyCheckTest {
 
 	private static final String ADMIN_KEY = "dummy-admin-key-for-tests-0123456789";
 
 	private static final String SECRET_KEY = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+
+	/** Set here, because the stack trace of a failed start is logged at DEBUG. */
+	private static final String[] DEFAULT_LOG_LEVELS = { "--logging.level.root=INFO",
+			"--logging.level.org.springframework.boot.diagnostics.LoggingFailureAnalysisReporter=INFO" };
 
 	@Test
 	void acceptsValidKeys() {
@@ -41,8 +46,13 @@ class StartupKeyCheckTest {
 			ADMIN_KEY + ", dummy-not-base64!, The secret encryption key is not valid.",
 			ADMIN_KEY + ", ZHVtbXktc2hvcnQta2V5, The secret encryption key is not valid." })
 	void refusesToStartWithAClearMessage(String adminKey, String secretKey, String message, CapturedOutput output) {
-		assertThatExceptionOfType(InvalidStartupKeyException.class).isThrownBy(() -> SpringApplication
-			.run(McpHubApplication.class, "--mcphub.admin-api-key=" + adminKey, "--mcphub.secret-key=" + secretKey));
+		String[] arguments = Stream
+			.concat(Stream.of("--mcphub.admin-api-key=" + adminKey, "--mcphub.secret-key=" + secretKey),
+					Stream.of(DEFAULT_LOG_LEVELS))
+			.toArray(String[]::new);
+
+		assertThatExceptionOfType(InvalidStartupKeyException.class)
+			.isThrownBy(() -> SpringApplication.run(McpHubApplication.class, arguments));
 
 		assertThat(output).contains("APPLICATION FAILED TO START", message).doesNotContain("\tat ");
 		Stream.of(adminKey, secretKey).filter(key -> !key.isEmpty()).forEach(key -> assertThat(output).doesNotContain(key));
