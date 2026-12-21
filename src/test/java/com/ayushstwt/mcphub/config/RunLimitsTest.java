@@ -47,6 +47,19 @@ class RunLimitsTest {
 		context.withPropertyValues("mcphub.approvals." + property).run(started -> assertThat(started).hasFailed());
 	}
 
+	@Test
+	void oneReadRetryIsTheDefault() {
+		context.run(started -> assertThat(started.getBean(McpHubProperties.class).registry().readRetries())
+			.isEqualTo(1));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "-1", "4" })
+	void rejectsReadRetriesOutsideTheBounds(String retries) {
+		context.withPropertyValues("mcphub.registry.read-retries=" + retries)
+			.run(started -> assertThat(started).hasFailed());
+	}
+
 	@Configuration(proxyBeanMethods = false)
 	@EnableConfigurationProperties(McpHubProperties.class)
 	static class Properties {

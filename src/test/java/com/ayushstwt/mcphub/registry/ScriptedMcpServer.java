@@ -91,6 +91,9 @@ public class ScriptedMcpServer implements AutoCloseable {
 					exchange.getRequestHeaders().getFirst("Authorization"));
 			requests.add(request);
 			Reply reply = script.getOrDefault(method, ignored -> new Reply(404, null, "", Map.of())).apply(request);
+			if (reply == Reply.DROP) {
+				return;
+			}
 			reply.headers().forEach(exchange.getResponseHeaders()::add);
 			if (reply.contentType() != null) {
 				exchange.getResponseHeaders().add("Content-Type", reply.contentType());
@@ -131,6 +134,9 @@ public class ScriptedMcpServer implements AutoCloseable {
 	}
 
 	public record Reply(int status, String contentType, String body, Map<String, String> headers) {
+
+		/** Closes the connection without an answer, after the request was read. */
+		public static final Reply DROP = new Reply(0, null, "", Map.of());
 
 		public static Reply json(String body) {
 			return new Reply(200, "application/json", body, Map.of());

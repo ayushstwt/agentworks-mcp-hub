@@ -1,6 +1,9 @@
 spring:
   application:
     name: mcp-hub
+  lifecycle:
+    # How long a shutdown waits for requests that are still being answered.
+    timeout-per-shutdown-phase: ${MCPHUB_SHUTDOWN_TIMEOUT:30s}
   config:
     import: "optional:file:.env[.properties]"
   autoconfigure:
@@ -86,6 +89,7 @@ mcphub:
     connect-timeout: ${MCPHUB_REGISTRY_CONNECT_TIMEOUT:5s}
     read-timeout: ${MCPHUB_REGISTRY_READ_TIMEOUT:10s}
     discovery-timeout: ${MCPHUB_REGISTRY_DISCOVERY_TIMEOUT:30s}
+    read-retries: ${MCPHUB_REGISTRY_READ_RETRIES:1}
     max-tool-pages: ${MCPHUB_REGISTRY_MAX_TOOL_PAGES:20}
     max-tools-per-server: ${MCPHUB_REGISTRY_MAX_TOOLS_PER_SERVER:500}
     max-response-size: ${MCPHUB_REGISTRY_MAX_RESPONSE_SIZE:2MB}

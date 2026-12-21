@@ -99,7 +99,7 @@ class UrlGuardTest {
 
 	private static UrlGuard guard(boolean strict, List<String> allowedHosts, HostResolver resolver) {
 		return new UrlGuard(new McpHubProperties.Registry(strict, allowedHosts, Duration.ofSeconds(1),
-				Duration.ofSeconds(1), Duration.ofSeconds(1), 1, 1, DataSize.ofMegabytes(1), 1), resolver);
+				Duration.ofSeconds(1), Duration.ofSeconds(1), 1, 1, 1, DataSize.ofMegabytes(1), 1), resolver);
 	}
 
 }

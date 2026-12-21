@@ -1,11 +1,15 @@
 package com.ayushstwt.mcphub.registry;
 
+import java.io.IOException;
 import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 
 import com.ayushstwt.mcphub.config.McpHubProperties;
 import com.ayushstwt.mcphub.entity.McpServer;
@@ -15,6 +19,8 @@ import com.ayushstwt.mcphub.security.AesGcmSecretCipher;
 import com.ayushstwt.mcphub.security.SecretCipher;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import org.springframework.util.unit.DataSize;
 
@@ -26,6 +32,14 @@ class LegacyMcpServerConnectorTest {
 	private static final Duration TOOL_TIMEOUT = Duration.ofSeconds(3);
 
 	private static final String SECRET = "Bearer dummy-token-12345";
+
+	private static final Duration DEADLINE = Duration.ofSeconds(5);
+
+	private static final Duration READ_TIMEOUT = Duration.ofSeconds(10);
+
+	private static final Function<ScriptedMcpServer.Request, Reply> INITIALIZED = request -> request.result("""
+			{"protocolVersion": "2025-06-18", "capabilities": {"tools": {}},
+			"serverInfo": {"name": "scripted", "version": "1"}}""").with("Mcp-Session-Id", "session-1");
 
 	private final ScriptedMcpServer remote = new ScriptedMcpServer();
 
@@ -188,9 +202,13 @@ class LegacyMcpServerConnectorTest {
 		HostResolver rebinding = host -> new InetAddress[] {
 				InetAddress.getByName(lookups.getAndIncrement() == 0 ? "127.0.0.1" : "169.254.169.254") };
 
+		long start = System.nanoTime();
+
 		DiscoveryResult result = connector(properties, rebinding).discover(server(SECRET));
 
 		assertThat(result.problem()).isEqualTo(Problem.ADDRESS_NOT_ALLOWED);
+		assertThat(Duration.ofNanos(System.nanoTime() - start)).as("does not wait for the closing")
+			.isLessThan(Duration.ofSeconds(3));
 		assertThat(remote.requests()).hasSize(1);
 	}
 
@@ -255,6 +273,162 @@ class LegacyMcpServerConnectorTest {
 		assertThat(hashes).doesNotHaveDuplicates().hasSize(4);
 	}
 
+	@Test
+	void repeatsTheHandshakeAfterADroppedConnection() throws Exception {
+		remote.on("initialize", droppingFirst(1, "initialize", INITIALIZED));
+		remote.on("tools/list", request -> page(request, 1, 1));
+
+		DiscoveryResult result = connector.discover(server(null));
+
+		assertThat(result.complete()).isTrue();
+		assertThat(result.tools()).hasSize(1);
+		assertThat(remote.count("initialize")).isEqualTo(2);
+		awaitClosed();
+	}
+
+	@Test
+	void repeatsOnlyTheToolListPageThatWasDropped() {
+		AtomicInteger drops = new AtomicInteger();
+		remote.on("tools/list", request -> request.page() == 1 && drops.getAndIncrement() == 0 ? Reply.DROP
+				: page(request, 3, 1));
+
+		DiscoveryResult result = connector.discover(server(null));
+
+		assertThat(result.complete()).isTrue();
+		assertThat(result.tools()).extracting(DiscoveredTool::name).containsExactly("t0-0", "t1-0", "t2-0");
+		assertThat(remote.count("initialize")).isEqualTo(1);
+		assertThat(remote.count("tools/list")).isEqualTo(4);
+	}
+
+	@Test
+	void repeatsReadsWhenARunConnects() {
+		remote.on("initialize", droppingFirst(1, "initialize", INITIALIZED));
+		remote.on("tools/list", request -> remote.count("tools/list") == 1 ? Reply.DROP : page(request, 1, 1));
+
+		try (McpSession session = connector(properties(DEADLINE, READ_TIMEOUT, 2), HostResolver.SYSTEM)
+			.open(server(null))) {
+			assertThat(session.readTools().tools()).hasSize(1);
+		}
+		assertThat(remote.count("initialize")).isEqualTo(2);
+		assertThat(remote.count("tools/list")).isEqualTo(2);
+	}
+
+	@Test
+	void theRetriesAreSharedByAllReadsOfACheck() {
+		remote.on("initialize", droppingFirst(1, "initialize", INITIALIZED));
+		remote.on("tools/list", request -> Reply.DROP);
+
+		DiscoveryResult result = connector.discover(server(null));
+
+		assertThat(result.reachable()).isTrue();
+		assertThat(result.complete()).isFalse();
+		assertThat(remote.count("tools/list")).isEqualTo(1);
+	}
+
+	@ParameterizedTest
+	@ValueSource(ints = { 0, 1, 3 })
+	void givesUpOnAServerThatAlwaysDropsTheConnection(int retries) {
+		remote.on("initialize", request -> Reply.DROP);
+		LegacyMcpServerConnector connector = connector(properties(DEADLINE, READ_TIMEOUT, retries),
+				HostResolver.SYSTEM);
+
+		assertThat(connector.discover(server(null))).as("only a fixed text, nothing of the exception")
+			.isEqualTo(DiscoveryResult.unreachable(Problem.INVALID_RESPONSE));
+		assertThat(remote.count("initialize")).isEqualTo(retries + 1);
+
+		assertThatThrownBy(() -> connector.open(server(null))).isInstanceOf(McpConnectionException.class)
+			.hasMessage(Problem.INVALID_RESPONSE.getMessage())
+			.hasNoCause();
+		assertThat(remote.count("initialize")).isEqualTo(2 * (retries + 1));
+	}
+
+	@Test
+	void repeatsTheHandshakeAfterAReset() throws Exception {
+		try (ServerSocket resetting = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))) {
+			AtomicInteger connections = new AtomicInteger();
+			Thread.ofVirtual().start(() -> {
+				while (!resetting.isClosed()) {
+					try (Socket socket = resetting.accept()) {
+						connections.incrementAndGet();
+						socket.getInputStream().read();
+						// Closing now sends a reset instead of a normal end.
+						socket.setSoLinger(true, 0);
+					}
+					catch (IOException ex) {
+						// The test is over.
+					}
+				}
+			});
+			McpServer server = server(null);
+			server.setBaseUrl("http://127.0.0.1:" + resetting.getLocalPort());
+
+			assertThat(connector.discover(server).reachable()).isFalse();
+			assertThat(connections).hasValue(2);
+		}
+	}
+
+	@Test
+	void doesNotStartARetryThatTheDeadlineLeavesNoTimeFor() {
+		remote.on("initialize", request -> {
+			ScriptedMcpServer.sleep(400);
+			return Reply.DROP;
+		});
+		LegacyMcpServerConnector connector = connector(properties(Duration.ofMillis(600), READ_TIMEOUT, 3),
+				HostResolver.SYSTEM);
+
+		assertThatThrownBy(() -> connector.open(server(null))).isInstanceOf(McpConnectionException.class);
+
+		assertThat(remote.count("initialize")).isEqualTo(1);
+	}
+
+	@Test
+	void doesNotRepeatWhatTheServerAnswered() {
+		McpHubProperties eager = properties(DEADLINE, READ_TIMEOUT, 3);
+		for (Reply answer : List.of(new Reply(500, null, "", Map.of()), new Reply(401, null, "", Map.of()),
+				Reply.json("not json"))) {
+			long before = remote.count("initialize");
+			remote.on("initialize", request -> answer);
+
+			assertThat(connector(eager, HostResolver.SYSTEM).discover(server(null)).reachable()).isFalse();
+
+			assertThat(remote.count("initialize") - before).as(answer.toString()).isEqualTo(1);
+		}
+	}
+
+	@Test
+	void doesNotRepeatAfterAReadTimeout() {
+		remote.on("initialize", request -> {
+			ScriptedMcpServer.sleep(1500);
+			return INITIALIZED.apply(request);
+		});
+
+		assertThat(connector(properties(DEADLINE, Duration.ofMillis(500), 3), HostResolver.SYSTEM)
+			.discover(server(null))).isEqualTo(DiscoveryResult.unreachable(Problem.TIMED_OUT));
+		assertThat(remote.count("initialize")).isEqualTo(1);
+	}
+
+	@Test
+	void neverRepeatsAToolCall() {
+		remote.on("tools/list", request -> page(request, 1, 1));
+		remote.on("tools/call", request -> Reply.DROP);
+		try (McpSession session = connector(properties(DEADLINE, READ_TIMEOUT, 3), HostResolver.SYSTEM)
+			.open(server(null))) {
+			session.readTools();
+
+			assertThatThrownBy(() -> session.callTool("send_email", Map.of())).isInstanceOf(RuntimeException.class);
+
+			// Longer than a retry would wait.
+			ScriptedMcpServer.sleep(1000);
+			assertThat(remote.count("tools/call")).isEqualTo(1);
+		}
+		assertThat(remote.count("tools/call")).as("not when closing either").isEqualTo(1);
+	}
+
+	private Function<ScriptedMcpServer.Request, Reply> droppingFirst(int drops, String method,
+			Function<ScriptedMcpServer.Request, Reply> answer) {
+		return request -> remote.count(method) <= drops ? Reply.DROP : answer.apply(request);
+	}
+
 	private static DiscoveredTool tool(String name, String title, String description, Map<String, Object> schema) {
 		return new DiscoveredTool(name, title, description, false, schema,
 				ToolDefinitionHash.of(description, schema, null));
@@ -297,9 +471,13 @@ class LegacyMcpServerConnectorTest {
 	}
 
 	private static McpHubProperties properties(Duration deadline, Duration readTimeout) {
+		return properties(deadline, readTimeout, 1);
+	}
+
+	private static McpHubProperties properties(Duration deadline, Duration readTimeout, int readRetries) {
 		return new McpHubProperties("", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=", null, null,
 				new McpHubProperties.Registry(false, List.of("127.0.0.1"), Duration.ofSeconds(2),
-						readTimeout, deadline, 3, 5, DataSize.ofMegabytes(1), 100),
+						readTimeout, deadline, readRetries, 3, 5, DataSize.ofMegabytes(1), 100),
 				new McpHubProperties.Runs(8, 50, Duration.ofSeconds(120), 4, 8000, 8000, true,
 						Duration.ofMinutes(15), TOOL_TIMEOUT, Duration.ofMinutes(1)),
 				null);

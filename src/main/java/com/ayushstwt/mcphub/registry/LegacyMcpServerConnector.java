@@ -1,8 +1,13 @@
 package com.ayushstwt.mcphub.registry;
 
+import java.io.EOFException;
+import java.io.IOException;
 import java.net.ConnectException;
+import java.net.SocketException;
 import java.net.http.HttpClient;
+import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpTimeoutException;
+import java.nio.channels.ClosedChannelException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -45,6 +50,8 @@ public class LegacyMcpServerConnector implements McpServerConnector {
 	/** Less than the 10 seconds the SDK waits for a session to close. */
 	private static final Duration MAX_CLOSE_TIME = Duration.ofSeconds(5);
 
+	private static final Duration RETRY_DELAY = Duration.ofMillis(250);
+
 	private final McpHubProperties properties;
 
 	private final UrlGuard urlGuard;
@@ -82,14 +89,31 @@ public class LegacyMcpServerConnector implements McpServerConnector {
 	@Override
 	public McpSession open(McpServer server) {
 		String secret = secretOf(server);
-		McpSyncClient client = createClient(server, secret, properties.runs().toolTimeout());
+		ReadRetries retries = new ReadRetries();
 		try {
-			client.initialize();
-			return new Session(server, secret, client);
+			McpSyncClient client = connect(server, secret, properties.runs().toolTimeout(), retries);
+			return new Session(server, secret, client, retries);
 		}
 		catch (RuntimeException ex) {
-			close(client, server);
 			throw new McpConnectionException(problemOf(ex));
+		}
+	}
+
+	/** Every attempt has a client of its own, because a failed one may have half a session. */
+	private McpSyncClient connect(McpServer server, String secret, Duration requestTimeout, ReadRetries retries) {
+		while (true) {
+			McpSyncClient client = createClient(server, secret, requestTimeout);
+			try {
+				client.initialize();
+				return client;
+			}
+			catch (RuntimeException ex) {
+				// Closing can take longer than the deadline allows, so nothing waits for it.
+				Thread.ofVirtual().name("mcp-close-" + server.getId()).start(() -> close(client, server));
+				if (!retries.allowAnother(ex)) {
+					throw ex;
+				}
+			}
 		}
 	}
 
@@ -151,6 +175,25 @@ public class LegacyMcpServerConnector implements McpServerConnector {
 		return Problem.INVALID_RESPONSE;
 	}
 
+	/**
+	 * Whether the connection could not be opened or was lost. Not for a server that is just slow,
+	 * nor for any answer it gave.
+	 */
+	private static boolean isConnectionLost(Throwable ex) {
+		int depth = 0;
+		for (Throwable cause = ex; cause != null && depth < 20; cause = cause.getCause(), depth++) {
+			if (cause instanceof SocketException || cause instanceof EOFException
+					|| cause instanceof ClosedChannelException || cause instanceof HttpConnectTimeoutException) {
+				return true;
+			}
+			// On some systems a reset is a plain IOException.
+			if (cause.getClass() == IOException.class && "Connection reset".equals(cause.getMessage())) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	private static void close(McpSyncClient client, McpServer server) {
 		if (client == null) {
 			return;
@@ -170,6 +213,35 @@ public class LegacyMcpServerConnector implements McpServerConnector {
 		}
 	}
 
+	/**
+	 * The retries of one check, shared by its handshake and all its tool list pages. Only for these
+	 * two, which change nothing on the server. A tool call must never be repeated.
+	 */
+	private final class ReadRetries {
+
+		private final long deadline = System.nanoTime() + properties.registry().discoveryTimeout().toNanos();
+
+		private int left = properties.registry().readRetries();
+
+		/** Uses up one retry and waits a moment, or returns false if the failure is final. */
+		private boolean allowAnother(RuntimeException ex) {
+			if (left == 0 || !isConnectionLost(ex)
+					|| deadline - System.nanoTime() <= RETRY_DELAY.toNanos()) {
+				return false;
+			}
+			left--;
+			try {
+				Thread.sleep(RETRY_DELAY);
+				return true;
+			}
+			catch (InterruptedException interrupted) {
+				Thread.currentThread().interrupt();
+				return false;
+			}
+		}
+
+	}
+
 	/** Keeps the client open for the tool calls of one run. */
 	@RequiredArgsConstructor
 	private final class Session implements McpSession {
@@ -180,6 +252,8 @@ public class LegacyMcpServerConnector implements McpServerConnector {
 
 		private final McpSyncClient client;
 
+		private final ReadRetries retries;
+
 		@Override
 		public DiscoveryResult readTools() {
 			Discovery discovery = new Discovery(server, secret);
@@ -188,7 +262,7 @@ public class LegacyMcpServerConnector implements McpServerConnector {
 			// The client's own timeout is meant for tool calls, so this one is watched from outside.
 			Thread worker = Thread.ofVirtual().name("mcp-tools-" + server.getId()).start(() -> {
 				try {
-					result.complete(discovery.stoppedBy(discovery.readTools(client)));
+					result.complete(discovery.stoppedBy(discovery.readTools(client, retries)));
 				}
 				catch (Throwable ex) {
 					result.completeExceptionally(new McpConnectionException(problemOf(ex)));
@@ -211,6 +285,7 @@ public class LegacyMcpServerConnector implements McpServerConnector {
 			}
 		}
 
+		/** Exactly one attempt, whatever happens: the call may have been executed before the connection was lost. */
 		@Override
 		public ToolResult callTool(String name, Map<String, Object> arguments) {
 			McpSchema.CallToolResult result = client
@@ -260,10 +335,10 @@ public class LegacyMcpServerConnector implements McpServerConnector {
 		public void run() {
 			McpSyncClient client = null;
 			try {
-				client = createClient(server, secret, properties.registry().readTimeout());
-				client.initialize();
+				ReadRetries retries = new ReadRetries();
+				client = connect(server, secret, properties.registry().readTimeout(), retries);
 				markReachable();
-				result.complete(stoppedBy(readTools(client)));
+				result.complete(stoppedBy(readTools(client, retries)));
 			}
 			catch (Exception ex) {
 				result.complete(stoppedBy(problemOf(ex)));
@@ -276,7 +351,7 @@ public class LegacyMcpServerConnector implements McpServerConnector {
 		}
 
 		/** Returns what kept it from reading all tools, or null. */
-		private Problem readTools(McpSyncClient client) {
+		private Problem readTools(McpSyncClient client, ReadRetries retries) {
 			if (client.getServerCapabilities() == null || client.getServerCapabilities().tools() == null) {
 				return null;
 			}
@@ -284,7 +359,7 @@ public class LegacyMcpServerConnector implements McpServerConnector {
 			boolean skipped = false;
 			String cursor = null;
 			for (int page = 0; page < registry.maxToolPages(); page++) {
-				McpSchema.ListToolsResult response = client.listTools(cursor);
+				McpSchema.ListToolsResult response = listTools(client, cursor, retries);
 				for (McpSchema.Tool tool : response.tools()) {
 					DiscoveredTool read = read(tool);
 					if (read == null) {
@@ -300,6 +375,19 @@ public class LegacyMcpServerConnector implements McpServerConnector {
 				}
 			}
 			return Problem.TOO_MANY_PAGES;
+		}
+
+		private static McpSchema.ListToolsResult listTools(McpSyncClient client, String cursor, ReadRetries retries) {
+			while (true) {
+				try {
+					return client.listTools(cursor);
+				}
+				catch (RuntimeException ex) {
+					if (!retries.allowAnother(ex)) {
+						throw ex;
+					}
+				}
+			}
 		}
 
 		private synchronized void markReachable() {

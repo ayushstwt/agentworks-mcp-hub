@@ -42,12 +42,19 @@ public record McpHubProperties(
 	public record Cors(@DefaultValue List<String> allowedOrigins) {
 	}
 
+	/**
+	 * Limits of connections to MCP servers.
+	 *
+	 * @param readRetries how often one check may repeat requests that only read, after the connection
+	 * failed; tool calls are never repeated
+	 */
 	public record Registry(
 			@DefaultValue("false") boolean strict,
 			@DefaultValue List<String> allowedHosts,
 			@NotNull @DurationMin(millis = 1) @DefaultValue("5s") Duration connectTimeout,
 			@NotNull @DurationMin(millis = 1) @DefaultValue("10s") Duration readTimeout,
 			@NotNull @DurationMin(millis = 1) @DefaultValue("30s") Duration discoveryTimeout,
+			@Min(0) @Max(3) @DefaultValue("1") int readRetries,
 			@Min(1) @DefaultValue("20") int maxToolPages,
 			@Min(1) @DefaultValue("500") int maxToolsPerServer,
 			@NotNull @DefaultValue("2MB") DataSize maxResponseSize,

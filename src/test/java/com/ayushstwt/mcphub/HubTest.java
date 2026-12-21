@@ -22,7 +22,7 @@ import org.springframework.context.annotation.Import;
 		"mcphub.docs.public=false", "mcphub.cors.allowed-origins=",
 		"mcphub.registry.strict=false", "mcphub.registry.allowed-hosts=127.0.0.1",
 		"mcphub.registry.connect-timeout=5s", "mcphub.registry.read-timeout=10s",
-		"mcphub.registry.discovery-timeout=15s", "mcphub.registry.max-tool-pages=3",
+		"mcphub.registry.discovery-timeout=15s", "mcphub.registry.read-retries=1", "mcphub.registry.max-tool-pages=3",
 		"mcphub.registry.max-tools-per-server=10", "mcphub.registry.max-response-size=1MB",
 		"mcphub.registry.max-description-length=200",
 		"mcphub.runs.max-steps=5", "mcphub.runs.max-tool-calls=6", "mcphub.runs.timeout=20s",

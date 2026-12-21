@@ -11,20 +11,22 @@
 	<groupId>com.ayushstwt</groupId>
 	<artifactId>mcp-hub</artifactId>
 	<version>0.0.1-SNAPSHOT</version>
-	<name/>
-	<description/>
-	<url/>
+	<name>AgentWorks MCP Hub</name>
+	<description>Self-hosted control plane between AI agents and the MCP tools they use</description>
+	<url>https://github.com/ayushstwt/agentworks-mcp-hub</url>
 	<licenses>
-		<license/>
+		<license>
+			<name>Apache-2.0</name>
+			<url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
+		</license>
 	</licenses>
 	<developers>
-		<developer/>
+		<developer>
+			<name>Ayush</name>
+		</developer>
 	</developers>
 	<scm>
-		<connection/>
-		<developerConnection/>
-		<tag/>
-		<url/>
+		<url>https://github.com/ayushstwt/agentworks-mcp-hub</url>
 	</scm>
 	<properties>
 		<java.version>21</java.version>

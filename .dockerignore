@@ -1,0 +1,6 @@
+# Allowlist: nothing gets into the build unless it is named here.
+*
+!pom.xml
+!mvnw
+!.mvn
+!src/main
