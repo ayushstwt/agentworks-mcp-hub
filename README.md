@@ -310,6 +310,9 @@ execute the allowed ones, and give the results back. It ends with an answer or a
   `MCPHUB_REGISTRY_DISCOVERY_TIMEOUT`. Connecting still uses `MCPHUB_REGISTRY_READ_TIMEOUT`.
 - If the connection to a server fails, connecting and reading its tool list are repeated up to
   `MCPHUB_REGISTRY_READ_RETRIES` times. Both only read. A tool call is never repeated, see above.
+  The hub recognizes a lost connection by the type of the error, or by its text where Java reports only a general error.
+  Some systems translate these texts. As a fallback, a general error without a cause also counts if it came before the
+  first byte of the answer.
 - When the hub is stopped, it waits up to `MCPHUB_SHUTDOWN_TIMEOUT` for runs that a client is waiting for. A run that takes
   longer is cut off and later fails with `E026`. A run that goes on after an approval has no waiting client and is cut off
   at once. Paused runs are not affected, because their state is in the database.

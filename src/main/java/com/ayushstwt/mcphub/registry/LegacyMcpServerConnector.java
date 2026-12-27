@@ -1,13 +1,8 @@
 package com.ayushstwt.mcphub.registry;
 
-import java.io.EOFException;
-import java.io.IOException;
 import java.net.ConnectException;
-import java.net.SocketException;
 import java.net.http.HttpClient;
-import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpTimeoutException;
-import java.nio.channels.ClosedChannelException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -175,25 +170,6 @@ public class LegacyMcpServerConnector implements McpServerConnector {
 		return Problem.INVALID_RESPONSE;
 	}
 
-	/**
-	 * Whether the connection could not be opened or was lost. Not for a server that is just slow,
-	 * nor for any answer it gave.
-	 */
-	private static boolean isConnectionLost(Throwable ex) {
-		int depth = 0;
-		for (Throwable cause = ex; cause != null && depth < 20; cause = cause.getCause(), depth++) {
-			if (cause instanceof SocketException || cause instanceof EOFException
-					|| cause instanceof ClosedChannelException || cause instanceof HttpConnectTimeoutException) {
-				return true;
-			}
-			// On some systems a reset is a plain IOException.
-			if (cause.getClass() == IOException.class && "Connection reset".equals(cause.getMessage())) {
-				return true;
-			}
-		}
-		return false;
-	}
-
 	private static void close(McpSyncClient client, McpServer server) {
 		if (client == null) {
 			return;
@@ -225,7 +201,7 @@ public class LegacyMcpServerConnector implements McpServerConnector {
 
 		/** Uses up one retry and waits a moment, or returns false if the failure is final. */
 		private boolean allowAnother(RuntimeException ex) {
-			if (left == 0 || !isConnectionLost(ex)
+			if (left == 0 || !ConnectionLoss.isCauseOf(ex)
 					|| deadline - System.nanoTime() <= RETRY_DELAY.toNanos()) {
 				return false;
 			}

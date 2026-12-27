@@ -1,15 +1,20 @@
 package com.ayushstwt.mcphub.registry;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import com.ayushstwt.mcphub.config.McpHubProperties;
 import com.ayushstwt.mcphub.entity.McpServer;
@@ -19,13 +24,18 @@ import com.ayushstwt.mcphub.security.AesGcmSecretCipher;
 import com.ayushstwt.mcphub.security.SecretCipher;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import tools.jackson.databind.json.JsonMapper;
 
+import org.springframework.core.NestedExceptionUtils;
 import org.springframework.util.unit.DataSize;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 class LegacyMcpServerConnectorTest {
 
@@ -368,6 +378,19 @@ class LegacyMcpServerConnectorTest {
 	}
 
 	@Test
+	@EnabledOnOs(value = OS.WINDOWS, disabledReason = "Only Windows reports an abort. ConnectionLossTest covers its error everywhere")
+	void repeatsTheHandshakeAfterAnAbort() throws Exception {
+		try (AbortingServer aborting = new AbortingServer()) {
+			// An abort if this is faster than the request, otherwise a normal end. Hence several checks.
+			aborting.abort = Socket::shutdownInput;
+			for (int check = 1; check <= 5; check++) {
+				assertThat(connector.discover(aborting.asMcpServer()).reachable()).isFalse();
+				assertThat(aborting.aborted).hasValue(2 * check);
+			}
+		}
+	}
+
+	@Test
 	void doesNotStartARetryThatTheDeadlineLeavesNoTimeFor() {
 		remote.on("initialize", request -> {
 			ScriptedMcpServer.sleep(400);
@@ -422,6 +445,46 @@ class LegacyMcpServerConnectorTest {
 			assertThat(remote.count("tools/call")).isEqualTo(1);
 		}
 		assertThat(remote.count("tools/call")).as("not when closing either").isEqualTo(1);
+	}
+
+	@Test
+	void neverRepeatsAToolCallAfterAnAbort() throws Exception {
+		boolean abortSeen = false;
+		// Now and then it is a normal end instead. Other systems never report an abort.
+		for (int i = 0; i < (OS.WINDOWS.isCurrentOs() ? 20 : 1) && !abortSeen; i++) {
+			abortSeen = isAbort(callToolOnce());
+		}
+		if (OS.WINDOWS.isCurrentOs()) {
+			assertThat(abortSeen).isTrue();
+		}
+	}
+
+	/** Returns the error of a tool call whose connection was dropped, after checking that it was the only attempt. */
+	private Throwable callToolOnce() throws Exception {
+		try (AbortingServer aborting = new AbortingServer()) {
+			McpSession session = connector(properties(DEADLINE, READ_TIMEOUT, 3), HostResolver.SYSTEM)
+				.open(aborting.asMcpServer());
+			// An abort if the client is still sending when the connection is closed, hence the large argument.
+			aborting.abort = socket -> ScriptedMcpServer.sleep(100);
+			Map<String, Object> arguments = Map.of("text", "x".repeat(5_000_000));
+
+			Throwable error = catchThrowable(() -> session.callTool("send_email", arguments));
+
+			assertThat(ConnectionLoss.isCauseOf(error)).as("would be repeated for a read").isTrue();
+			// Longer than a retry would wait.
+			ScriptedMcpServer.sleep(1000);
+			assertThat(aborting.aborted).hasValue(1);
+			session.close();
+			assertThat(aborting.aborted).as("not when closing either").hasValue(1);
+			return error;
+		}
+	}
+
+	/** Does not look for the text of Windows, which can be translated. */
+	private static boolean isAbort(Throwable error) {
+		Throwable root = NestedExceptionUtils.getMostSpecificCause(error);
+		return root.getClass() == IOException.class && !"Connection reset by peer".equals(root.getMessage())
+				&& !"Broken pipe".equals(root.getMessage());
 	}
 
 	private Function<ScriptedMcpServer.Request, Reply> droppingFirst(int drops, String method,
@@ -481,6 +544,93 @@ class LegacyMcpServerConnectorTest {
 				new McpHubProperties.Runs(8, 50, Duration.ofSeconds(120), 4, 8000, 8000, true,
 						Duration.ofMinutes(15), TOOL_TIMEOUT, Duration.ofMinutes(1)),
 				null, null);
+	}
+
+	/**
+	 * Answers the handshake until it is told to close connections without reading the request, which
+	 * the HTTP server of the JDK cannot do. Every request has a connection of its own.
+	 */
+	private static final class AbortingServer implements AutoCloseable {
+
+		private interface Abort {
+
+			void prepare(Socket socket) throws IOException;
+
+		}
+
+		private final ServerSocket listener = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
+
+		private final AtomicInteger aborted = new AtomicInteger();
+
+		/** What to do with new connections before they are closed, or null to answer them. */
+		private volatile Abort abort;
+
+		private AbortingServer() throws IOException {
+			Thread.ofVirtual().start(() -> {
+				while (!listener.isClosed()) {
+					try {
+						Socket socket = listener.accept();
+						if (abort != null) {
+							aborted.incrementAndGet();
+							abort.prepare(socket);
+							socket.close();
+						}
+						else {
+							Thread.ofVirtual().start(() -> handle(socket));
+						}
+					}
+					catch (IOException ex) {
+						// The test is over.
+					}
+				}
+			});
+		}
+
+		private McpServer asMcpServer() {
+			McpServer server = new McpServer();
+			server.setBaseUrl("http://127.0.0.1:" + listener.getLocalPort());
+			server.setEndpointPath("/mcp");
+			return server;
+		}
+
+		private void handle(Socket socket) {
+			try (socket) {
+				answer(socket.getInputStream(), socket.getOutputStream());
+			}
+			catch (IOException ex) {
+				// The client sees it too.
+			}
+		}
+
+		private static void answer(InputStream in, OutputStream out) throws IOException {
+			StringBuilder header = new StringBuilder();
+			while (header.indexOf("\r\n\r\n") < 0) {
+				int next = in.read();
+				if (next < 0) {
+					return;
+				}
+				header.append((char) next);
+			}
+			Matcher length = Pattern.compile("(?i)content-length: (\\d+)").matcher(header);
+			String request = length.find()
+					? new String(in.readNBytes(Integer.parseInt(length.group(1))), StandardCharsets.UTF_8) : "";
+			String status = request.isEmpty() ? "405 Method Not Allowed" : "202 Accepted";
+			String body = "";
+			if (request.contains("\"initialize\"")) {
+				status = "200 OK";
+				String id = JsonMapper.shared().readTree(request).get("id").toString();
+				body = INITIALIZED.apply(new ScriptedMcpServer.Request("initialize", id, "", null)).body();
+			}
+			out.write("HTTP/1.1 %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
+				.formatted(status, body.length(), body)
+				.getBytes(StandardCharsets.UTF_8));
+		}
+
+		@Override
+		public void close() throws IOException {
+			listener.close();
+		}
+
 	}
 
 }
