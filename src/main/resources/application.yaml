@@ -13,6 +13,11 @@ spring:
     url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB}
     username: ${POSTGRES_USER}
     password: ${POSTGRES_PASSWORD}
+  task:
+    scheduling:
+      pool:
+        # So that deleting old runs does not hold up the other sweeps.
+        size: 2
   jackson:
     property-naming-strategy: LOWER_CAMEL_CASE
   jpa:
@@ -115,3 +120,9 @@ mcphub:
   analytics:
     max-range-days: ${MCPHUB_ANALYTICS_MAX_RANGE_DAYS:90}
     query-timeout: ${MCPHUB_ANALYTICS_QUERY_TIMEOUT:10s}
+  retention:
+    # 0 keeps all runs.
+    runs-days: ${MCPHUB_RETENTION_RUNS_DAYS:0}
+    batch-size: ${MCPHUB_RETENTION_BATCH_SIZE:200}
+    sweep-interval: ${MCPHUB_RETENTION_SWEEP_INTERVAL:1h}
+    max-time-per-sweep: ${MCPHUB_RETENTION_MAX_TIME_PER_SWEEP:30s}

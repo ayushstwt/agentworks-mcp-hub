@@ -4,6 +4,7 @@ import java.time.Duration;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -58,6 +59,35 @@ class RunLimitsTest {
 	@ValueSource(strings = { "max-range-days=0", "max-range-days=367", "query-timeout=0s", "query-timeout=6m" })
 	void rejectsAnalyticsValuesOutsideTheBounds(String property) {
 		context.withPropertyValues("mcphub.analytics." + property).run(started -> assertThat(started).hasFailed());
+	}
+
+	@Test
+	void retentionKeepsEverythingByDefault() {
+		context.run(started -> assertThat(started.getBean(McpHubProperties.class).retention())
+			.returns(false, McpHubProperties.Retention::enabled)
+			.returns(0, McpHubProperties.Retention::runsDays)
+			.returns(200, McpHubProperties.Retention::batchSize)
+			.returns(Duration.ofHours(1), McpHubProperties.Retention::sweepInterval)
+			.returns(Duration.ofSeconds(30), McpHubProperties.Retention::maxTimePerSweep));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "runs-days=7", "runs-days=3650", "batch-size=1", "batch-size=2000", "sweep-interval=1s",
+			"sweep-interval=24h", "max-time-per-sweep=1s", "max-time-per-sweep=10m" })
+	void acceptsRetentionValuesAtTheBounds(String property) {
+		context.withPropertyValues("mcphub.retention." + property).run(started -> assertThat(started).hasNotFailed());
+	}
+
+	@ParameterizedTest
+	@CsvSource({ "runs-days=-1, 'runs-days must be 0, which keeps all runs, or from 7 to 3650'",
+			"runs-days=6, 'runs-days must be 0, which keeps all runs, or from 7 to 3650'",
+			"runs-days=3651, 'runs-days must be 0, which keeps all runs, or from 7 to 3650'",
+			"batch-size=0, batchSize", "batch-size=2001, batchSize", "sweep-interval=999ms, sweepInterval",
+			"sweep-interval=25h, sweepInterval", "max-time-per-sweep=0s, maxTimePerSweep",
+			"max-time-per-sweep=11m, maxTimePerSweep" })
+	void rejectsRetentionValuesOutsideTheBounds(String property, String message) {
+		context.withPropertyValues("mcphub.retention." + property)
+			.run(started -> assertThat(started).getFailure().rootCause().hasMessageContaining(message));
 	}
 
 	@Test

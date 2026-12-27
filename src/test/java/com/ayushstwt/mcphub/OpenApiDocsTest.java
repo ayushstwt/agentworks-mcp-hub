@@ -34,7 +34,7 @@ class OpenApiDocsTest {
 				"/api/v1/agents/{id}/runs", "/api/v1/runs/{runId}", "/api/v1/runs/{runId}/cancel",
 				"/api/v1/approvals", "/api/v1/approvals/{id}", "/api/v1/approvals/{id}/decision",
 				"/api/v1/analytics/summary", "/api/v1/analytics/daily", "/api/v1/analytics/tools",
-				"/api/v1/analytics/agents");
+				"/api/v1/analytics/agents", "/api/v1/retention/preview");
 		for (String example : List.of("/paths/~1api~1v1~1agents/post/responses/201",
 				"/paths/~1api~1v1~1agents~1{id}~1tools/put/responses/409",
 				"/paths/~1api~1v1~1agents~1{id}~1runs/post/responses/201",
@@ -44,6 +44,7 @@ class OpenApiDocsTest {
 				"/paths/~1api~1v1~1analytics~1daily/get/responses/200",
 				"/paths/~1api~1v1~1analytics~1tools/get/responses/200",
 				"/paths/~1api~1v1~1analytics~1agents/get/responses/200",
+				"/paths/~1api~1v1~1retention~1preview/get/responses/200",
 				"/paths/~1api~1v1~1tools~1{toolId}~1risk/put/responses/200")) {
 			assertThat(docs.at(example).toString()).as(example).containsAnyOf("\"example\":{\"status\"", "\"value\":{\"status\"");
 		}

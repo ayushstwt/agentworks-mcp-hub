@@ -48,7 +48,8 @@ public class AnalyticsController {
 			    "toolCalls": 52, "toolErrors": 3, "toolDenied": 4,
 			    "approvals": {"requested": 9, "approved": 3, "denied": 2, "deniedByHub": 1, "pending": 1,
 			                  "expired": 0, "cancelled": 3, "medianWaitMs": 48000, "p95WaitMs": 410000},
-			    "awaitingApprovalNow": 1
+			    "awaitingApprovalNow": 1,
+			    "dataAvailableFrom": "2025-11-02T08:15:00Z"
 			  },
 			  "timestamp": "2026-01-15T10:16:00Z"
 			}""";

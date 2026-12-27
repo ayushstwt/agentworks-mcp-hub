@@ -543,7 +543,7 @@ class LegacyMcpServerConnectorTest {
 						readTimeout, deadline, readRetries, 3, 5, DataSize.ofMegabytes(1), 100),
 				new McpHubProperties.Runs(8, 50, Duration.ofSeconds(120), 4, 8000, 8000, true,
 						Duration.ofMinutes(15), TOOL_TIMEOUT, Duration.ofMinutes(1)),
-				null, null);
+				null, null, null);
 	}
 
 	/**

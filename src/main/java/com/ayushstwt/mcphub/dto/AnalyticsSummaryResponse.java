@@ -1,5 +1,6 @@
 package com.ayushstwt.mcphub.dto;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Map;
 
@@ -29,7 +30,10 @@ public record AnalyticsSummaryResponse(
 		@Schema(example = "4", description = "Not executed") long toolDenied,
 		ApprovalSummary approvals,
 		@Schema(example = "1", description = "Paused runs right now. Ignores the date range")
-		long awaitingApprovalNow) {
+		long awaitingApprovalNow,
+		@Schema(example = "2025-11-02T08:15:00Z", description = "Start of the oldest run there is, UTC. Ignores the "
+				+ "date range. Null if there are no runs")
+		Instant dataAvailableFrom) {
 
 	/** {@code requested} is the sum of approved, denied, pending, expired and cancelled. */
 	public record ApprovalSummary(

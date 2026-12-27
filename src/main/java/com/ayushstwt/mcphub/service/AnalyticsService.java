@@ -63,7 +63,8 @@ public class AnalyticsService {
 			return new AnalyticsSummaryResponse(first, last, runs.runs(), byStatus(runs), runs.successRate(),
 					runs.measured(), runs.averageDurationMs(), runs.p95DurationMs(), runs.promptTokens(),
 					runs.completionTokens(), averageSteps(runs, steps), steps.toolCalls(), steps.toolErrors(),
-					steps.toolDenied(), analytics.approvalTotals(first, last), analytics.countAwaitingApproval());
+					steps.toolDenied(), analytics.approvalTotals(first, last), analytics.countAwaitingApproval(),
+					analytics.oldestRunStart().orElse(null));
 		});
 	}
 

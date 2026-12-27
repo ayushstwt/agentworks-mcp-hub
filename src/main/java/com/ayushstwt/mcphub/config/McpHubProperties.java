@@ -28,13 +28,14 @@ public record McpHubProperties(
 		@Valid @DefaultValue Registry registry,
 		@Valid @DefaultValue Runs runs,
 		@Valid @DefaultValue Approvals approvals,
-		@Valid @DefaultValue Analytics analytics) {
+		@Valid @DefaultValue Analytics analytics,
+		@Valid @DefaultValue Retention retention) {
 
 	/** Leaves out the keys. */
 	@Override
 	public String toString() {
 		return "McpHubProperties[docs=" + docs + ", cors=" + cors + ", registry=" + registry + ", runs=" + runs
-				+ ", approvals=" + approvals + ", analytics=" + analytics + "]";
+				+ ", approvals=" + approvals + ", analytics=" + analytics + ", retention=" + retention + "]";
 	}
 
 	public record Docs(@Name("public") @DefaultValue("false") boolean isPublic) {
@@ -116,6 +117,31 @@ public record McpHubProperties(
 	public record Analytics(
 			@Min(1) @Max(366) @DefaultValue("90") int maxRangeDays,
 			@NotNull @DurationMin(millis = 1) @DurationMax(minutes = 5) @DefaultValue("10s") Duration queryTimeout) {
+	}
+
+	/**
+	 * How long finished runs are kept. The upper bounds are fixed.
+	 *
+	 * @param runsDays days since a run finished; 0 keeps all runs
+	 * @param batchSize runs deleted in one transaction
+	 * @param maxTimePerSweep no new batch is started after that
+	 */
+	public record Retention(
+			@DefaultValue("0") int runsDays,
+			@Min(1) @Max(2000) @DefaultValue("200") int batchSize,
+			@NotNull @DurationMin(seconds = 1) @DurationMax(hours = 24) @DefaultValue("1h") Duration sweepInterval,
+			@NotNull @DurationMin(seconds = 1) @DurationMax(minutes = 10) @DefaultValue("30s")
+			Duration maxTimePerSweep) {
+
+		public boolean enabled() {
+			return runsDays > 0;
+		}
+
+		@AssertTrue(message = "runs-days must be 0, which keeps all runs, or from 7 to 3650")
+		public boolean isRunsDaysAllowed() {
+			return runsDays == 0 || (runsDays >= 7 && runsDays <= 3650);
+		}
+
 	}
 
 }

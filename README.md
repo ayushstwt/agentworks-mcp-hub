@@ -27,6 +27,7 @@ is [planned](#roadmap).
 - **Human approval.** A sensitive tool pauses the run until a person approves the exact call. The pause survives a restart.
 - **Traces.** Every run records which tool was called, with which input, and what came back, with secrets redacted.
 - **Analytics.** Success rates, durations, tokens, tool errors and approval times, per day, tool and agent.
+- **Retention.** Finished runs can be deleted after a number of days. Off by default.
 - **Protected secrets.** Credentials of MCP servers are encrypted and never returned.
 - **Guarded connections.** Internal addresses are blocked unless you allow them (SSRF protection).
 - **Limits** on steps, tool calls, time, text sizes and parallel runs.
@@ -209,6 +210,7 @@ For anything else, look at `docker compose -f compose.full.yaml logs app`.
 | `GET /api/v1/analytics/daily` | Admin | The same range, day by day (`from`, `to`) |
 | `GET /api/v1/analytics/tools` | Admin | Per tool, most calls first (`from`, `to`, `limit`) |
 | `GET /api/v1/analytics/agents` | Admin | Per agent, most runs first (`from`, `to`, `limit`) |
+| `GET /api/v1/retention/preview` | Admin | What [retention](#retention) would delete now. Deletes nothing |
 | `GET /actuator/health` | Anyone | Whether the hub and its database are up |
 | `GET /swagger-ui.html`, `GET /v3/api-docs` | Anyone, if switched on | API documentation, off by default |
 
@@ -253,6 +255,7 @@ Errors have the same shape as successful responses, with a stable `errorCode`:
 | `E031` | 409 | The run is not waiting for an approval |
 | `E032` | 500 | The state of the paused run is too large or cannot be read |
 | `E033` | 503 | An analytics query took longer than `MCPHUB_ANALYTICS_QUERY_TIMEOUT`. Try a shorter range |
+| `E034` | 503 | The retention preview took longer than `MCPHUB_ANALYTICS_QUERY_TIMEOUT`. Try again later |
 | `INTERNAL_ERROR` | 500 | Unexpected error |
 
 Once a run has started, the answer is always 201. A later problem is in `errorCode` of the run, not in the HTTP status.
@@ -433,6 +436,10 @@ A run is *finished* in every status except `RUNNING` and `AWAITING_APPROVAL`.
 | `averageSteps` | Model calls per finished run, as in `MCPHUB_RUNS_MAX_STEPS`. Tool calls and approvals are not steps in this sense |
 | `promptTokens`, `completionTokens` | Sum over all runs in the range. A lower bound, see [Known limits](#known-limits) |
 | `awaitingApprovalNow` | Runs that are paused right now. **Ignores the date range** |
+| `dataAvailableFrom` | When the oldest run that still exists started (UTC), `null` if there are none. **Ignores the date range** |
+
+Days before `dataAvailableFrom` are empty, because [retention](#retention) deleted their runs (if it is on) or because
+nothing ran.
 
 The durations leave out finished runs without a reliable active time. A run that was interrupted (`E026`) was ended later by
 the hub, and the time since its start or last pause is lost. An active time of 0 means that it was never recorded, for
@@ -464,6 +471,59 @@ Tools have the name `serverSlug.toolName` that they were called by. Names that t
 | `approvalDenialRate` (agents) | Denied by an admin, out of what an admin approved or denied |
 
 Deleted agents are included with their last name. Agents without runs in the range are left out.
+
+## Retention
+
+By default the hub keeps every run forever. Set `MCPHUB_RETENTION_RUNS_DAYS` to delete finished runs after that many days.
+A period is recommended in production, because traces contain texts and the database keeps growing.
+
+**Deleted runs cannot be brought back.** Before you switch it on:
+
+1. Back up the database, see [Production notes](#production-notes).
+2. Set the days and restart the hub. The first sweep comes one `MCPHUB_RETENTION_SWEEP_INTERVAL` later, so by default you
+   have an hour to look at the preview:
+
+   ```powershell
+   (Invoke-RestMethod "$api/retention/preview" @json).data
+   ```
+
+   `$api` and `$json` are from the [Quickstart](#quickstart).
+3. If the numbers are not what you expect, set the days back to `0` and restart before that hour is over.
+
+The preview deletes nothing. While retention is off, `cutoff` is `null` and all counts are 0.
+
+| Field | Definition |
+|---|---|
+| `enabled`, `runsDays` | The setting. 0 days means off |
+| `cutoff` | 00:00 UTC of the day that is `runsDays` days ago. Runs that finished before it are due |
+| `runsToDelete`, `stepsToDelete`, `approvalsToDelete` | **Everything that is due.** One sweep can delete less if its time runs out; the next one goes on |
+| `oldestRunStartedAt` | When the oldest run that exists now started, whatever its status is |
+
+**What is deleted:** runs that are `COMPLETED`, `FAILED`, `TIMED_OUT`, `MAX_STEPS_REACHED` or `CANCELLED` and finished before
+the cutoff, together with their steps, their approvals and any leftover state. Their ids then return `E018` and `E027`, and
+their approvals disappear from the list.
+
+**What is never deleted:** runs that are `RUNNING` or `AWAITING_APPROVAL`, runs with a pending approval, and everything that
+finished after the cutoff. Steps and approvals only go together with their run. Agents, servers and tools are not touched.
+
+**Analytics lose the deleted runs.** There are no saved totals yet. The time a run finished decides, but analytics count it
+on the day it started. So a run that started before the cutoff and finished after it stays, and the oldest days can be
+partly empty. One old paused run can also make `dataAvailableFrom` much older than most of the data.
+
+**How a sweep works.** It deletes the runs that finished first, in batches with a short transaction each, and starts no new
+batch after `MCPHUB_RETENTION_MAX_TIME_PER_SWEEP`. The first sweeps on an old database can therefore take several rounds. If a
+batch fails, it is undone, the sweep stops and the next one tries again. The log only contains counts.
+
+**Several instances.** A lock in the database makes sure that only one instance deletes at a time. It is taken for each
+batch and ends with it, even after a crash. An instance that finds it taken stops its sweep. A single instance needs no
+setup, and neither do several. Give all of them the same settings.
+
+**Disk space.** Autovacuum makes the space of deleted rows available again for new ones, but the files do not get smaller.
+If you need the space back after a large first deletion, run `VACUUM FULL` at a quiet time. It locks each table while it
+works and needs free space for a copy.
+
+**Updating a large database.** The update to this version creates an index on `agent_run`, even if retention stays off. Until
+it is done, nothing can write to that table. This is brief, but on a large existing database do it at a quiet time.
 
 ## Configuration
 
@@ -504,7 +564,11 @@ Set these as environment variables or in `.env`. If a variable is set in both pl
 | `MCPHUB_APPROVALS_MAX_STATE_CHARS` | `mcphub.approvals.max-state-chars` | `2000000` | Size of the saved conversation of a paused run |
 | `MCPHUB_APPROVALS_SWEEP_INTERVAL` | `mcphub.approvals.sweep-interval` | `1m` | How often expired approvals and waiting runs are looked for |
 | `MCPHUB_ANALYTICS_MAX_RANGE_DAYS` | `mcphub.analytics.max-range-days` | `90` | Days in one analytics request, at most 366 |
-| `MCPHUB_ANALYTICS_QUERY_TIMEOUT` | `mcphub.analytics.query-timeout` | `10s` | Time for one analytics query, at most 5 minutes. The summary needs four queries |
+| `MCPHUB_ANALYTICS_QUERY_TIMEOUT` | `mcphub.analytics.query-timeout` | `10s` | Time for one analytics query, at most 5 minutes. The summary needs five queries. Also used for the retention preview |
+| `MCPHUB_RETENTION_RUNS_DAYS` | `mcphub.retention.runs-days` | `0` | Days that finished runs are kept, from 7 to 3650. 0 keeps them forever |
+| `MCPHUB_RETENTION_BATCH_SIZE` | `mcphub.retention.batch-size` | `200` | Runs deleted in one transaction, at most 2000 |
+| `MCPHUB_RETENTION_SWEEP_INTERVAL` | `mcphub.retention.sweep-interval` | `1h` | Time between two sweeps and before the first, from 1 second to 24 hours |
+| `MCPHUB_RETENTION_MAX_TIME_PER_SWEEP` | `mcphub.retention.max-time-per-sweep` | `30s` | No new batch is started after that, from 1 second to 10 minutes |
 | `MCPHUB_SHUTDOWN_TIMEOUT` | `spring.lifecycle.timeout-per-shutdown-phase` | `30s` | How long a shutdown waits for running requests |
 | `POSTGRES_HOST`, `POSTGRES_PORT` | | `localhost`, `5432` | Database address |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | | required | Database name and login |
@@ -623,8 +687,8 @@ the dot in `serverSlug.toolName`; other providers may reject it.
 
 For [analytics](#analytics):
 
-- They only reflect data that still exists. Runs and steps are not purged yet; retention is planned. Until then, queries
-  that read steps get slower as the data grows. The choice of indexes should be looked at again when retention is built.
+- They only reflect data that still exists. [Retention](#retention) is off by default, and without it, queries that read
+  steps get slower as the data grows. With it, the numbers of deleted runs are lost, because no totals are saved.
 - Finding the runs of a range quickly without an index of its own relies on PostgreSQL 18. Older versions read more.
 - Token counts come from the provider and are lower bounds: model calls that failed or were cut off add nothing, and
   an interrupted run loses the tokens since its start or last pause.
@@ -645,6 +709,8 @@ For [analytics](#analytics):
   of all MCP servers have to be set again, and paused runs fail with `E032`.
 - **Backups.** Back up the volume `mcphub_postgres-data`, for example with `pg_dump`, and keep `MCPHUB_SECRET_KEY` in a
   different place. Without the key, the stored secrets are lost.
+- **Retention.** Set `MCPHUB_RETENTION_RUNS_DAYS`, otherwise all runs and their texts are kept forever. Back up first and
+  look at the preview, see [Retention](#retention).
 - **Addresses.** Use strict mode with the hosts you need, and do not use the `demo` profile.
 - **Shutdown.** To let long runs finish, raise `MCPHUB_SHUTDOWN_TIMEOUT` and `MCPHUB_STOP_GRACE_PERIOD` together. See
   [Runs](#runs) for what is cut off.
@@ -682,9 +748,10 @@ vulnerability.
 | 3. Approval | Human approval before a sensitive tool runs | done |
 | 4. Packaging | Docker, CI and release polish | done |
 | 5. Run analytics | Numbers per day, tool and agent from the recorded traces | done |
-| 6. Web UI | Web interface, in a repository of its own | planned |
+| 6. Retention | Delete old runs after a set time | done |
+| 7. Web UI | Web interface, in a repository of its own | planned |
 
-Later: retention for old runs, the hub as an MCP server that offers the approved tools through one endpoint, user accounts
+Later: saved totals for deleted runs, the hub as an MCP server that offers the approved tools through one endpoint, user accounts
 with approvers per user,
 public widget tokens or similar hardening, and Docker secrets.
 

@@ -103,7 +103,7 @@ class RunStateCodecTest {
 
 	private static RunStateCodec codec(String key, int maxStateChars) {
 		McpHubProperties properties = new McpHubProperties("", key, null, null, null, null,
-				new McpHubProperties.Approvals(null, 1, 1, 1, maxStateChars, null), null);
+				new McpHubProperties.Approvals(null, 1, 1, 1, maxStateChars, null), null, null);
 		return new RunStateCodec(new AesGcmSecretCipher(properties), properties);
 	}
 

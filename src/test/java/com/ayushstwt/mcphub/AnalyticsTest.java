@@ -88,7 +88,7 @@ class AnalyticsTest {
 				"toolCalls": 11, "toolErrors": 2, "toolDenied": 4,
 				"approvals": {"requested": 6, "approved": 1, "denied": 2, "deniedByHub": 1, "pending": 1,
 				"expired": 1, "cancelled": 1, "medianWaitMs": 3630000, "p95WaitMs": 6843000},
-				"awaitingApprovalNow": 2}""");
+				"awaitingApprovalNow": 2, "dataAvailableFrom": "2001-02-28T23:59:59.999999Z"}""");
 	}
 
 	@Test
@@ -154,7 +154,7 @@ class AnalyticsTest {
 				"toolCalls": 0, "toolErrors": 0, "toolDenied": 0,
 				"approvals": {"requested": 0, "approved": 0, "denied": 0, "deniedByHub": 0, "pending": 0,
 				"expired": 0, "cancelled": 0, "medianWaitMs": null, "p95WaitMs": null},
-				"awaitingApprovalNow": 2}""");
+				"awaitingApprovalNow": 2, "dataAvailableFrom": "2001-02-28T23:59:59.999999Z"}""");
 		assertThat(data("daily" + EMPTY).valueStream().map(day -> day.get("date").asString() + day.get("runs")))
 			.containsExactly("1999-01-010", "1999-01-020");
 		assertThat(data("tools" + EMPTY)).isEmpty();
@@ -222,7 +222,7 @@ class AnalyticsTest {
 		assertThat(summary.propertyNames()).containsExactlyInAnyOrder("from", "to", "runs", "runsByStatus",
 				"successRate", "runsWithMeasuredDuration", "averageDurationMs", "p95DurationMs", "promptTokens",
 				"completionTokens", "averageSteps", "toolCalls", "toolErrors", "toolDenied", "approvals",
-				"awaitingApprovalNow");
+				"awaitingApprovalNow", "dataAvailableFrom");
 		assertThat(summary.get("runsByStatus").propertyNames()).containsExactlyInAnyOrder("RUNNING",
 				"AWAITING_APPROVAL", "COMPLETED", "FAILED", "TIMED_OUT", "MAX_STEPS_REACHED", "CANCELLED");
 		assertThat(summary.get("approvals").propertyNames()).containsExactlyInAnyOrder("requested", "approved",

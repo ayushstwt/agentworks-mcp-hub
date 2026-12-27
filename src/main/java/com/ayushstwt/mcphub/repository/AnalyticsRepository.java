@@ -1,10 +1,13 @@
 package com.ayushstwt.mcphub.repository;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Optional;
 
 import com.ayushstwt.mcphub.dto.AgentAnalyticsResponse;
 import com.ayushstwt.mcphub.dto.AnalyticsSummaryResponse.ApprovalSummary;
@@ -92,6 +95,13 @@ public class AnalyticsRepository {
 
 	private static final String AWAITING_NOW = """
 			select count(*) from agent_run where status = 'AWAITING_APPROVAL' and is_deleted = false
+			""";
+
+	/** Looks up the first run of each agent, because no index starts with the time. Deleted agents still have rows. */
+	private static final String OLDEST_START = """
+			select min(o.started_at) from agent g cross join lateral (
+			select r.started_at from agent_run r where r.agent_id = g.id and r.is_deleted = false
+			order by r.started_at limit 1) o
 			""";
 
 	/** Adds whole days to a date. A series of timestamps would depend on the time zone of the session. */
@@ -208,6 +218,14 @@ public class AnalyticsRepository {
 
 	public long countAwaitingApproval() {
 		return jdbc.sql(AWAITING_NOW).query(Long.class).single();
+	}
+
+	/** Of all runs, whatever their status is. Empty if there are none. */
+	public Optional<Instant> oldestRunStart() {
+		return jdbc.sql(OLDEST_START)
+			.query((row, number) -> Optional.ofNullable(row.getObject(1, OffsetDateTime.class))
+				.map(OffsetDateTime::toInstant))
+			.single();
 	}
 
 	public List<DailyAnalyticsResponse> daily(LocalDate from, LocalDate to) {
