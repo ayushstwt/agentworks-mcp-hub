@@ -10,6 +10,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 import com.ayushstwt.mcphub.constants.ApprovalDecision;
 import com.ayushstwt.mcphub.registry.ScriptedMcpServer;
@@ -568,6 +569,51 @@ class ApprovalFlowTest {
 	}
 
 	@Test
+	void everyRequestStepNamesItsApproval() {
+		remote.addTool("pay", "Pays", null, arguments -> "paid");
+		assertThat(client.post(HubClient.SERVERS + "/" + server + "/refresh", "").statusCode()).isEqualTo(200);
+		long buyer = hub.agentWithLevels(server, "mail", "SENSITIVE", "pay", "SENSITIVE");
+		String tooLong = "{\"to\":\"" + "x".repeat(300) + "\"}";
+		model.then(calls(slug + ".pay", "{}", slug + ".mail", tooLong, slug + ".mail", MAIL))
+			.then(calls(slug + ".mail", MAIL, slug + ".pay", "{}"));
+
+		JsonNode first = json(hub.start(buyer, "Buy it")).get("data");
+		long run = first.get("id").asLong();
+		assertApprovalsOfSteps(first, 3);
+		List<Long> ids = pending(first);
+		// Not in the order of the requests.
+		hub.decide(ids.get(1), "DENY");
+		hub.decide(ids.get(0), "APPROVE");
+		JsonNode second = hub.awaitEnd(run);
+		assertApprovalsOfSteps(second, 5);
+		decideAll(second, "APPROVE");
+
+		JsonNode end = hub.awaitEnd(run);
+		assertCompleted(end);
+		assertApprovalsOfSteps(end, 5);
+		assertThat(end.get("agentName").asString()).isEqualTo("Agent");
+	}
+
+	@Test
+	void stepsInAnImpossibleOrderNameNoApproval() {
+		remote.addTool("pay", "Pays", null, arguments -> "paid");
+		assertThat(client.post(HubClient.SERVERS + "/" + server + "/refresh", "").statusCode()).isEqualTo(200);
+		long buyer = hub.agentWithLevels(server, "mail", "SENSITIVE", "pay", "SENSITIVE");
+		model.then(calls(slug + ".pay", "{}", slug + ".mail", MAIL));
+		long run = json(hub.start(buyer, "Buy it")).at("/data/id").asLong();
+		jdbc.update("update agent_run_step set seq = seq + 100 where run_id = ? and seq = 2", run);
+		jdbc.update("update agent_run_step set seq = 2 where run_id = ? and seq = 3", run);
+		jdbc.update("update agent_run_step set seq = 3 where run_id = ? and seq = 102", run);
+
+		JsonNode trace = hub.trace(run);
+
+		// Other tests use the same database and expect no paused runs.
+		assertThat(client.post("/api/v1/runs/" + run + "/cancel", "").statusCode()).isEqualTo(200);
+		assertThat(trace.get("approvals").size()).isEqualTo(2);
+		assertThat(trace.get("steps")).hasSize(3).allSatisfy(step -> assertThat(step.get("approvalId").isNull()).isTrue());
+	}
+
+	@Test
 	void theInboxCanBeFiltered() {
 		JsonNode paused = pausedRun();
 		long id = pending(paused).getFirst();
@@ -613,6 +659,24 @@ class ApprovalFlowTest {
 		assertThat(client.bodies()).noneMatch(body -> body.contains(TOKEN));
 		assertThat(output.getAll()).doesNotContain(TOKEN, "plain-marker", "message-marker", HubTest.ADMIN_KEY,
 				HubTest.SECRET_KEY, HubTest.PROVIDER_KEY);
+	}
+
+	/** Every approval belongs to exactly one step: the first one about it. */
+	private static void assertApprovalsOfSteps(JsonNode run, int count) {
+		Map<Long, String> tools = run.get("approvals")
+			.valueStream()
+			.collect(Collectors.toMap(approval -> approval.get("id").asLong(),
+					approval -> approval.get("toolName").asString()));
+		List<JsonNode> named = run.get("steps").valueStream().filter(step -> !step.get("approvalId").isNull()).toList();
+		assertThat(tools).hasSize(count);
+		assertThat(named.stream().map(step -> step.get("approvalId").asLong())).isSorted()
+			.containsExactlyInAnyOrderElementsOf(tools.keySet());
+		assertThat(named).allSatisfy(step -> {
+			assertThat(step.get("toolName").asString()).isEqualTo(tools.get(step.get("approvalId").asLong()));
+			assertThat(step.get("type").asString()).startsWith("APPROVAL_");
+		});
+		assertThat(run.get("steps").valueStream().filter(step -> step.get("type").asString().equals("APPROVAL_REQUESTED")))
+			.allSatisfy(step -> assertThat(step.get("approvalId").isNull()).isFalse());
 	}
 
 	private JsonNode pausedRun() {

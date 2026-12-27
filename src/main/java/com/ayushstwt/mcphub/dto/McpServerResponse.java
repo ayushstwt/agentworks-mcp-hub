@@ -18,11 +18,13 @@ public record McpServerResponse(
 		@Schema(example = "/mcp") String endpointPath,
 		McpTransportType transport,
 		@Schema(example = "LEGACY") McpProtocol protocol,
-		@Schema(example = "Authorization") String authHeaderName,
+		@Schema(nullable = true, example = "Authorization") String authHeaderName,
 		@Schema(example = "true", description = "Whether a secret is stored") boolean authSecretSet,
 		@Schema(example = "REACHABLE") McpServerStatus status,
-		Instant lastCheckedAt,
-		@Schema(description = "Why the last check failed or was incomplete, otherwise null") String lastError,
+		@Schema(nullable = true) Instant lastCheckedAt,
+		@Schema(nullable = true,
+				description = "Why the last check failed or was incomplete, otherwise null")
+		String lastError,
 		@Schema(example = "true", description = "Whether the last check read all tools") boolean discoveryComplete,
 		@Schema(example = "2") long toolCount,
 		@JsonInclude(JsonInclude.Include.NON_EMPTY)

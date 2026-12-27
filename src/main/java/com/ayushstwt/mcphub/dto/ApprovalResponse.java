@@ -7,16 +7,19 @@ import com.ayushstwt.mcphub.entity.ApprovalRequest;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 
-/** The last three values are only part of a single approval. All texts are redacted. */
+/**
+ * The last two values are only part of a single approval, and the name of the agent also of the list of
+ * approvals. All texts are redacted.
+ */
 public record ApprovalResponse(
 		@Schema(example = "7") Long id,
 		@Schema(example = "100") Long runId,
 		@Schema(example = "1") Long agentId,
 		@Schema(example = "PENDING") ApprovalStatus status,
-		@Schema(example = "10") Long toolId,
+		@Schema(nullable = true, example = "10") Long toolId,
 		@Schema(example = "mail.send_email") String toolName,
 		@Schema(example = "mail") String serverSlug,
-		@Schema(example = "{\"to\":\"test@example.com\"}",
+		@Schema(nullable = true, example = "{\"to\":\"test@example.com\"}",
 				description = "Redacted, with invisible characters escaped. Null if not available, see argumentsNote")
 		String arguments,
 		@Schema(description = "True if redaction hides a part of the arguments") boolean argumentsRedacted,
@@ -24,11 +27,15 @@ public record ApprovalResponse(
 		String argumentsNote,
 		Instant requestedAt,
 		Instant expiresAt,
-		Instant decidedAt,
-		@Schema(example = "admin", description = "admin, or system if the hub decided") String decidedBy,
-		String decisionReason,
-		@Schema(description = "When the approved call was started") Instant executedAt,
-		@JsonInclude(JsonInclude.Include.NON_NULL) @Schema(example = "Mail agent") String agentName,
+		@Schema(nullable = true) Instant decidedAt,
+		@Schema(nullable = true, example = "admin",
+				description = "admin, or system if the hub decided")
+		String decidedBy,
+		@Schema(nullable = true) String decisionReason,
+		@Schema(nullable = true, description = "When the approved call was started") Instant executedAt,
+		@JsonInclude(JsonInclude.Include.NON_NULL) @Schema(example = "Mail agent",
+				description = "Also of a deleted agent. Not part of runs and of the answer to a decision")
+		String agentName,
 		@JsonInclude(JsonInclude.Include.NON_NULL) @Schema(description = "The message that started the run, cut")
 		String runInputMessage,
 		@JsonInclude(JsonInclude.Include.NON_NULL)
@@ -48,6 +55,12 @@ public record ApprovalResponse(
 				!missing ? null : approval.getStatus() == ApprovalStatus.PENDING ? IN_DETAILS : NOT_RETAINED,
 				approval.getRequestedAt(), approval.getExpiresAt(), approval.getDecidedAt(), approval.getDecidedBy(),
 				approval.getDecisionReason(), approval.getExecutedAt(), null, null, null);
+	}
+
+	public ApprovalResponse withAgentName(String agentName) {
+		return new ApprovalResponse(id, runId, agentId, status, toolId, toolName, serverSlug, arguments,
+				argumentsRedacted, argumentsNote, requestedAt, expiresAt, decidedAt, decidedBy, decisionReason,
+				executedAt, agentName, runInputMessage, untrustedToolDescription);
 	}
 
 	/** @param arguments null if they are not available */

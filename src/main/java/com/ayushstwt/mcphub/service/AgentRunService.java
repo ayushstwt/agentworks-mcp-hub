@@ -1,5 +1,6 @@
 package com.ayushstwt.mcphub.service;
 
+import java.time.LocalDate;
 import java.util.Objects;
 import java.util.concurrent.Semaphore;
 
@@ -45,6 +46,8 @@ public class AgentRunService {
 
 	private final McpHubProperties.Runs limits;
 
+	private final int maxRangeDays;
+
 	private final Semaphore slots;
 
 	public AgentRunService(AgentRunStore store, ApprovalStore approvals, RunStateCodec codec, AgentRunner runner,
@@ -56,6 +59,7 @@ public class AgentRunService {
 		this.modelClient = modelClient;
 		this.redactors = redactors;
 		this.limits = properties.runs();
+		this.maxRangeDays = properties.analytics().maxRangeDays();
 		this.slots = new Semaphore(limits.maxConcurrent());
 	}
 
@@ -111,6 +115,18 @@ public class AgentRunService {
 
 	public Page<AgentRunResponse> list(Long agentId, Pageable pageable) {
 		return store.list(agentId, pageable);
+	}
+
+	/**
+	 * The runs of all agents. Every filter can be null.
+	 *
+	 * @param from first UTC day on which a run started, together with {@code to}
+	 * @param to last UTC day, included
+	 */
+	public Page<AgentRunResponse> search(RunStatus status, Long agentId, LocalDate from, LocalDate to,
+			Pageable pageable) {
+		DateRange range = from == null && to == null ? null : DateRange.checked(from, to, maxRangeDays);
+		return store.search(status, agentId, range, pageable);
 	}
 
 	/** Runs that a crash or a restart cut off would otherwise stay RUNNING forever. */

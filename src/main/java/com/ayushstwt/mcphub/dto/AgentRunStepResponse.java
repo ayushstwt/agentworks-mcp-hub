@@ -12,22 +12,26 @@ import io.swagger.v3.oas.annotations.media.Schema;
 public record AgentRunStepResponse(
 		@Schema(example = "2") int seq,
 		@Schema(example = "TOOL_CALL") RunStepType type,
-		@Schema(example = "10", description = "Null for model calls and unknown tools") Long toolId,
-		@Schema(example = "calc.add") String toolName,
+		@Schema(nullable = true, example = "10", description = "Null for model calls and unknown tools") Long toolId,
+		@Schema(nullable = true, example = "calc.add") String toolName,
 		@JsonInclude(JsonInclude.Include.NON_NULL) @Schema(example = "{\"a\":17,\"b\":25}") String arguments,
 		@JsonInclude(JsonInclude.Include.NON_NULL) @Schema(example = "42") String result,
 		@Schema(example = "SUCCESS") StepOutcome outcome,
 		@Schema(example = "35", description = "For a decision, the time it took") long durationMs,
-		@Schema(description = "When the step was over") Instant recordedAt) {
+		@Schema(description = "When the step was over") Instant recordedAt,
+		@Schema(nullable = true, example = "7", description = "The approval that this step requested, or that the hub "
+				+ "denied without asking. Null for all other steps, also for later decisions")
+		Long approvalId) {
 
-	public static AgentRunStepResponse from(AgentRunStep step) {
+	public static AgentRunStepResponse from(AgentRunStep step, Long approvalId) {
 		return new AgentRunStepResponse(step.getSeq(), step.getType(),
 				step.getTool() == null ? null : step.getTool().getId(), step.getToolName(), step.getArguments(),
-				step.getResult(), step.getOutcome(), step.getDurationMs(), step.getCreatedOn());
+				step.getResult(), step.getOutcome(), step.getDurationMs(), step.getCreatedOn(), approvalId);
 	}
 
 	public AgentRunStepResponse withoutTexts() {
-		return new AgentRunStepResponse(seq, type, toolId, toolName, null, null, outcome, durationMs, recordedAt);
+		return new AgentRunStepResponse(seq, type, toolId, toolName, null, null, outcome, durationMs, recordedAt,
+				approvalId);
 	}
 
 	/** Leaves out all texts. */

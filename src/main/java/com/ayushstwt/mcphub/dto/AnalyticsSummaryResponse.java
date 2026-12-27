@@ -13,17 +13,18 @@ public record AnalyticsSummaryResponse(
 		@Schema(example = "2026-01-15", description = "Last UTC day, included") LocalDate to,
 		@Schema(example = "40") long runs,
 		@Schema(description = "Every status, also those without runs") Map<RunStatus, Long> runsByStatus,
-		@Schema(example = "0.8571", description = "COMPLETED out of COMPLETED, FAILED, TIMED_OUT and "
+		@Schema(nullable = true, example = "0.8571", description = "COMPLETED out of COMPLETED, FAILED, TIMED_OUT and "
 				+ "MAX_STEPS_REACHED, from 0 to 1. Null if there are none")
 		Double successRate,
 		@Schema(example = "35", description = "Finished runs that the two durations cover")
 		long runsWithMeasuredDuration,
-		@Schema(example = "2140", description = "Active time, without waiting for approvals. Null if there is none")
+		@Schema(nullable = true, example = "2140",
+				description = "Active time, without waiting for approvals. Null if there is none")
 		Long averageDurationMs,
-		@Schema(example = "6320") Long p95DurationMs,
+		@Schema(nullable = true, example = "6320") Long p95DurationMs,
 		@Schema(example = "12400", description = "Lower bound: failed model calls add nothing") long promptTokens,
 		@Schema(example = "2160", description = "Lower bound: failed model calls add nothing") long completionTokens,
-		@Schema(example = "2.4", description = "Model calls per finished run. Null if there are none")
+		@Schema(nullable = true, example = "2.4", description = "Model calls per finished run. Null if there are none")
 		Double averageSteps,
 		@Schema(example = "52") long toolCalls,
 		@Schema(example = "3") long toolErrors,
@@ -31,7 +32,8 @@ public record AnalyticsSummaryResponse(
 		ApprovalSummary approvals,
 		@Schema(example = "1", description = "Paused runs right now. Ignores the date range")
 		long awaitingApprovalNow,
-		@Schema(example = "2025-11-02T08:15:00Z", description = "Start of the oldest run there is, UTC. Ignores the "
+		@Schema(nullable = true, example = "2025-11-02T08:15:00Z",
+				description = "Start of the oldest run there is, UTC. Ignores the "
 				+ "date range. Null if there are no runs")
 		Instant dataAvailableFrom) {
 
@@ -44,9 +46,10 @@ public record AnalyticsSummaryResponse(
 			@Schema(example = "1") long pending,
 			@Schema(example = "1") long expired,
 			@Schema(example = "0") long cancelled,
-			@Schema(example = "48000", description = "Until an admin approved or denied. Null if there is none")
+			@Schema(nullable = true, example = "48000",
+					description = "Until an admin approved or denied. Null if there is none")
 			Long medianWaitMs,
-			@Schema(example = "410000") Long p95WaitMs) {
+			@Schema(nullable = true, example = "410000") Long p95WaitMs) {
 	}
 
 }

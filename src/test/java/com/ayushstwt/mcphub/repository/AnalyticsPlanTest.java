@@ -13,9 +13,8 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Finding the runs of a range uses an index, although there is none that starts with the time. Postgres
- * 18 can search the index on agent and time once per agent ("skip scan"), older versions cannot. With
- * many agents and few runs, reading the whole table is as cheap, so the numbers here matter.
+ * Finding the runs of a range never reads the whole table. Postgres can use the index on the start, or
+ * search the one on agent and time once per agent ("skip scan").
  */
 @HubTest
 class AnalyticsPlanTest {
@@ -54,7 +53,8 @@ class AnalyticsPlanTest {
 			.list());
 
 		System.out.println(plan);
-		assertThat(plan).contains("idx_agent_run_agent_started", "Index Cond: ((started_at >=")
+		assertThat(plan).containsAnyOf("idx_agent_run_started", "idx_agent_run_agent_started")
+			.contains("Index Cond: ((started_at >=")
 			.doesNotContain("Seq Scan");
 	}
 

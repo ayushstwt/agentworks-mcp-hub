@@ -16,13 +16,13 @@ import org.springframework.data.jpa.repository.Query;
 
 public interface ApprovalRequestRepository extends JpaRepository<ApprovalRequest, Long> {
 
-	/** With the runs loaded. */
+	/** With the runs loaded. Uses fk(), because the path to the id would leave out the approvals of deleted agents. */
 	@Query(value = """
 			select a from ApprovalRequest a join fetch a.run r
-			where a.status in :statuses and (:agentId is null or r.agent.id = :agentId)
+			where a.status in :statuses and (:agentId is null or fk(r.agent) = :agentId)
 			""", countQuery = """
-			select count(a) from ApprovalRequest a
-			where a.status in :statuses and (:agentId is null or a.run.agent.id = :agentId)
+			select count(a) from ApprovalRequest a join a.run r
+			where a.status in :statuses and (:agentId is null or fk(r.agent) = :agentId)
 			""")
 	Page<ApprovalRequest> search(Collection<ApprovalStatus> statuses, Long agentId, Pageable pageable);
 

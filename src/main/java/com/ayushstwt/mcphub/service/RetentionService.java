@@ -66,15 +66,20 @@ public class RetentionService {
 		this.nanoTime = nanoTime;
 	}
 
-	/** Deletes nothing. */
-	public RetentionPreviewResponse preview() {
-		Instant cutoff = limits.enabled() ? cutoff() : null;
+	/**
+	 * Deletes nothing.
+	 *
+	 * @param days what to calculate with, or null for the configured days
+	 */
+	public RetentionPreviewResponse preview(Integer days) {
+		int runsDays = days == null ? limits.runsDays() : days;
+		Instant cutoff = runsDays > 0 ? cutoff(runsDays) : null;
 		try {
 			return reading.execute(status -> {
 				analytics.limitQueryTime(previewTimeout);
 				Due due = cutoff == null ? new Due(0, 0, 0) : retention.countDue(cutoff);
-				return new RetentionPreviewResponse(limits.enabled(), limits.runsDays(), cutoff, due.runs(),
-						due.steps(), due.approvals(), analytics.oldestRunStart().orElse(null));
+				return new RetentionPreviewResponse(limits.enabled(), runsDays, cutoff, due.runs(), due.steps(),
+						due.approvals(), analytics.oldestRunStart().orElse(null));
 			});
 		}
 		catch (QueryTimeoutException ex) {
@@ -91,7 +96,7 @@ public class RetentionService {
 		if (!limits.enabled()) {
 			return;
 		}
-		Instant cutoff = cutoff();
+		Instant cutoff = cutoff(limits.runsDays());
 		long start = nanoTime.getAsLong();
 		int runs = 0;
 		int batches = 0;
@@ -134,9 +139,9 @@ public class RetentionService {
 	}
 
 	/** The start of a UTC day, so that whole days of analytics go at once. */
-	private Instant cutoff() {
+	private Instant cutoff(int days) {
 		return LocalDate.ofInstant(clock.instant(), ZoneOffset.UTC)
-			.minusDays(limits.runsDays())
+			.minusDays(days)
 			.atStartOfDay()
 			.toInstant(ZoneOffset.UTC);
 	}

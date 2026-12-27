@@ -13,8 +13,8 @@ public record McpToolResponse(
 		@Schema(example = "1") Long serverId,
 		@Schema(example = "weather.get_forecast") String qualifiedName,
 		@Schema(example = "get_forecast") String name,
-		@Schema(example = "Get forecast") String title,
-		@Schema(example = "Returns the forecast for a city") String description,
+		@Schema(nullable = true, example = "Get forecast") String title,
+		@Schema(nullable = true, example = "Returns the forecast for a city") String description,
 		@Schema(example = "false") boolean descriptionTruncated,
 		@Schema(example = "{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"}}}")
 		Map<String, Object> inputSchema,

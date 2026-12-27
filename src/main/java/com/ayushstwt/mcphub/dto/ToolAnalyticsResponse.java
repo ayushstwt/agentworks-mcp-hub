@@ -10,9 +10,12 @@ public record ToolAnalyticsResponse(
 		@Schema(example = "8") long calls,
 		@Schema(example = "1") long errors,
 		@Schema(example = "2", description = "Not executed") long denied,
-		@Schema(example = "0.1667", description = "Errors out of the executed calls, from 0 to 1. Null if there are none")
+		@Schema(nullable = true, example = "0.1667",
+				description = "Errors out of the executed calls, from 0 to 1. Null if there are none")
 		Double errorRate,
-		@Schema(example = "120", description = "Of the executed calls. Null if there are none") Long averageDurationMs,
+		@Schema(nullable = true, example = "120",
+				description = "Of the executed calls. Null if there are none")
+		Long averageDurationMs,
 		@Schema(example = "9", description = "Can be more than calls, because a call that was never decided has no step")
 		long neededApproval) {
 }

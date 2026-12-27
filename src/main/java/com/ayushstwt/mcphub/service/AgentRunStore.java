@@ -2,7 +2,11 @@ package com.ayushstwt.mcphub.service;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
 
 import com.ayushstwt.mcphub.constants.ErrorMessages;
 import com.ayushstwt.mcphub.constants.RunStatus;
@@ -14,6 +18,7 @@ import com.ayushstwt.mcphub.dto.ApprovalResponse;
 import com.ayushstwt.mcphub.entity.Agent;
 import com.ayushstwt.mcphub.entity.AgentRun;
 import com.ayushstwt.mcphub.entity.AgentRunStep;
+import com.ayushstwt.mcphub.entity.ApprovalRequest;
 import com.ayushstwt.mcphub.entity.McpTool;
 import com.ayushstwt.mcphub.exception.ResourceNotFoundException;
 import com.ayushstwt.mcphub.exception.ServiceException;
@@ -23,10 +28,13 @@ import com.ayushstwt.mcphub.repository.AgentRunStepRepository;
 import com.ayushstwt.mcphub.repository.ApprovalRequestRepository;
 import com.ayushstwt.mcphub.repository.McpToolRepository;
 import com.ayushstwt.mcphub.run.RunProgress;
+import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
+import org.hibernate.query.criteria.HibernateCriteriaBuilder;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -113,20 +121,27 @@ public class AgentRunStore {
 
 	/** With the steps, but without their texts. */
 	AgentRunResponse toResponse(AgentRun run) {
-		return AgentRunResponse.from(run,
-				stepsOf(run.getId()).stream().map(AgentRunStepResponse::withoutTexts).toList(),
-				approvalsOf(run.getId()));
+		return toResponse(run, AgentRunStepResponse::withoutTexts);
 	}
 
 	@Transactional(readOnly = true)
 	public AgentRunResponse get(Long runId) {
-		return AgentRunResponse.from(getRun(runId), stepsOf(runId), approvalsOf(runId));
+		return toResponse(getRun(runId), UnaryOperator.identity());
 	}
 
 	@Transactional(readOnly = true)
 	public Page<AgentRunResponse> list(Long agentId, Pageable pageable) {
-		getAgent(agentId);
-		return runs.findByAgentId(agentId, pageable).map(run -> AgentRunResponse.from(run, null, null));
+		String name = getAgent(agentId).getName();
+		return runs.findByAgentId(agentId, pageable).map(run -> AgentRunResponse.from(run, name, null, null));
+	}
+
+	/** The runs of all agents, also of deleted ones. Every filter can be null. */
+	@Transactional(readOnly = true)
+	public Page<AgentRunResponse> search(RunStatus status, Long agentId, DateRange range, Pageable pageable) {
+		Page<AgentRun> page = runs.findAll(matching(status, agentId, range), pageable);
+		Map<Long, String> names = agents
+			.findNamesEvenIfDeleted(page.stream().map(run -> run.getAgent().getId()).collect(Collectors.toSet()));
+		return page.map(run -> AgentRunResponse.from(run, names.get(run.getAgent().getId()), null, null));
 	}
 
 	/** Returns how many runs were still marked as running although they are running for longer than that. */
@@ -136,12 +151,34 @@ public class AgentRunStore {
 		return runs.failStale(now.minus(age), ErrorMessages.E026.name(), now);
 	}
 
-	private List<AgentRunStepResponse> stepsOf(Long runId) {
-		return steps.findByRunIdOrderBySeq(runId).stream().map(AgentRunStepResponse::from).toList();
+	private AgentRunResponse toResponse(AgentRun run, UnaryOperator<AgentRunStepResponse> change) {
+		List<ApprovalRequest> requested = approvals.findByRunIdOrderById(run.getId());
+		StepApprovals ofSteps = new StepApprovals(requested);
+		return AgentRunResponse.from(run, agents.findNameEvenIfDeleted(run.getAgent().getId()),
+				steps.findByRunIdOrderBySeq(run.getId())
+					.stream()
+					.map(step -> change.apply(AgentRunStepResponse.from(step, ofSteps.idFor(step))))
+					.toList(),
+				requested.stream().map(ApprovalResponse::from).toList());
 	}
 
-	private List<ApprovalResponse> approvalsOf(Long runId) {
-		return approvals.findByRunIdOrderById(runId).stream().map(ApprovalResponse::from).toList();
+	/** Only contains the given filters, so that Postgres can plan for exactly these. */
+	private static Specification<AgentRun> matching(RunStatus status, Long agentId, DateRange range) {
+		return (run, query, criteria) -> {
+			List<Predicate> filters = new ArrayList<>();
+			if (status != null) {
+				filters.add(criteria.equal(run.get("status"), status));
+			}
+			if (agentId != null) {
+				// The path to the id would join the agent, which leaves out deleted ones.
+				filters.add(criteria.equal(((HibernateCriteriaBuilder) criteria).fk(run.get("agent")), agentId));
+			}
+			if (range != null) {
+				filters.add(criteria.greaterThanOrEqualTo(run.get("startedAt"), range.start()));
+				filters.add(criteria.lessThan(run.get("startedAt"), range.end()));
+			}
+			return criteria.and(filters);
+		};
 	}
 
 	private Agent getAgent(Long id) {

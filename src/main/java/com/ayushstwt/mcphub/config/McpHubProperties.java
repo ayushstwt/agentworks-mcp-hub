@@ -133,13 +133,18 @@ public record McpHubProperties(
 			@NotNull @DurationMin(seconds = 1) @DurationMax(minutes = 10) @DefaultValue("30s")
 			Duration maxTimePerSweep) {
 
+		public static final int MIN_RUNS_DAYS = 7;
+
+		public static final int MAX_RUNS_DAYS = 3650;
+
 		public boolean enabled() {
 			return runsDays > 0;
 		}
 
-		@AssertTrue(message = "runs-days must be 0, which keeps all runs, or from 7 to 3650")
+		@AssertTrue(message = "runs-days must be 0, which keeps all runs, or from " + MIN_RUNS_DAYS + " to "
+				+ MAX_RUNS_DAYS)
 		public boolean isRunsDaysAllowed() {
-			return runsDays == 0 || (runsDays >= 7 && runsDays <= 3650);
+			return runsDays == 0 || (runsDays >= MIN_RUNS_DAYS && runsDays <= MAX_RUNS_DAYS);
 		}
 
 	}

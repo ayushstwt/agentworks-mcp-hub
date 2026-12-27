@@ -4,8 +4,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import com.ayushstwt.mcphub.config.McpHubProperties;
 import com.ayushstwt.mcphub.constants.ApprovalDecision;
@@ -296,7 +298,10 @@ public class ApprovalStore {
 	@Transactional(readOnly = true)
 	public Page<ApprovalResponse> list(ApprovalStatus status, Long agentId, Pageable pageable) {
 		Set<ApprovalStatus> statuses = status == null ? EnumSet.allOf(ApprovalStatus.class) : EnumSet.of(status);
-		return approvals.search(statuses, agentId, pageable).map(ApprovalResponse::from);
+		Page<ApprovalResponse> page = approvals.search(statuses, agentId, pageable).map(ApprovalResponse::from);
+		Map<Long, String> names = agents
+			.findNamesEvenIfDeleted(page.stream().map(ApprovalResponse::agentId).collect(Collectors.toSet()));
+		return page.map(approval -> approval.withAgentName(names.get(approval.agentId())));
 	}
 
 	@Transactional(readOnly = true)

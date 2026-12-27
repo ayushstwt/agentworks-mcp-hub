@@ -4,7 +4,6 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
-import java.time.temporal.ChronoUnit;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -17,7 +16,6 @@ import com.ayushstwt.mcphub.dto.AgentAnalyticsResponse;
 import com.ayushstwt.mcphub.dto.AnalyticsSummaryResponse;
 import com.ayushstwt.mcphub.dto.DailyAnalyticsResponse;
 import com.ayushstwt.mcphub.dto.ToolAnalyticsResponse;
-import com.ayushstwt.mcphub.exception.AppException;
 import com.ayushstwt.mcphub.exception.ServiceException;
 import com.ayushstwt.mcphub.repository.AnalyticsRepository;
 import com.ayushstwt.mcphub.repository.AnalyticsRepository.RunTotals;
@@ -34,10 +32,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class AnalyticsService {
 
 	private static final int DEFAULT_DAYS = 7;
-
-	private static final int MIN_YEAR = 1970;
-
-	private static final int MAX_YEAR = 9999;
 
 	private final AnalyticsRepository analytics;
 
@@ -84,7 +78,7 @@ public class AnalyticsService {
 		LocalDate last = from == null && to == null ? LocalDate.now(ZoneOffset.UTC) : to;
 		LocalDate first = from == null && to == null
 				? last.minusDays(Math.min(DEFAULT_DAYS, limits.maxRangeDays()) - 1L) : from;
-		check(first, last);
+		DateRange.checked(first, last, limits.maxRangeDays());
 		try {
 			return transaction.execute(status -> {
 				analytics.limitQueryTime(limits.queryTimeout());
@@ -94,27 +88,6 @@ public class AnalyticsService {
 		catch (QueryTimeoutException ex) {
 			// Its message contains the SQL, so it goes no further.
 			throw new ServiceException(ErrorMessages.E033);
-		}
-	}
-
-	private void check(LocalDate from, LocalDate to) {
-		checkDate("from", from, "to");
-		checkDate("to", to, "from");
-		if (from.isAfter(to)) {
-			throw AppException.invalidField("from", "must not be after to");
-		}
-		if (ChronoUnit.DAYS.between(from, to) >= limits.maxRangeDays()) {
-			throw AppException.invalidField("from",
-					"must be at most " + limits.maxRangeDays() + " days before the end of the range, both days included");
-		}
-	}
-
-	private static void checkDate(String field, LocalDate date, String other) {
-		if (date == null) {
-			throw AppException.invalidField(field, "is required if " + other + " is given");
-		}
-		if (date.getYear() < MIN_YEAR || date.getYear() > MAX_YEAR) {
-			throw AppException.invalidField(field, "must be in the years " + MIN_YEAR + " to " + MAX_YEAR);
 		}
 	}
 

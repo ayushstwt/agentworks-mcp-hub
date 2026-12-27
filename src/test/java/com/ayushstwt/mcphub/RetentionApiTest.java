@@ -13,6 +13,8 @@ import com.ayushstwt.mcphub.service.RetentionService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.JsonNode;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -75,6 +77,30 @@ class RetentionApiTest {
 		assertThat(jdbc.queryForObject("select count(*) from agent_run", Long.class)).isEqualTo(16);
 		assertThat(client.bodies()).noneMatch(text -> text.contains("private-text") || text.contains("880000"));
 		assertThat(output).doesNotContain("private-text", "880000", HubTest.ADMIN_KEY);
+	}
+
+	/** The young runs are 10 days old, and both are in the data in the same number. */
+	@Test
+	void anotherPeriodCanBePreviewed() {
+		JsonNode week = json(client.get(PREVIEW + "?days=7")).get("data");
+
+		assertThat(week.get("enabled").asBoolean()).isTrue();
+		assertThat(week.get("runsDays").asInt()).isEqualTo(7);
+		assertThat(Instant.parse(week.get("cutoff").asString()))
+			.isEqualTo(LocalDate.now(ZoneOffset.UTC).minusDays(7).atStartOfDay().toInstant(ZoneOffset.UTC));
+		assertThat(week.get("runsToDelete").asInt()).isEqualTo(10);
+		assertThat(json(client.get(PREVIEW + "?days=3650")).at("/data/runsToDelete").asInt()).isZero();
+		assertThat(json(client.get(PREVIEW + "?days=30")).get("data")).isEqualTo(json(client.get(PREVIEW)).get("data"));
+		assertThat(jdbc.queryForObject("select count(*) from agent_run", Long.class)).isEqualTo(16);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "0", "6", "3651", "-7", "x", "7.5", "99999999999" })
+	void otherPeriodsAreRefused(String days) {
+		HttpResponse<String> response = client.get(PREVIEW + "?days=" + days);
+
+		assertError(response, 400, "E005");
+		assertThat(json(response).at("/errors/0/field").asString()).isEqualTo("days");
 	}
 
 	@Test

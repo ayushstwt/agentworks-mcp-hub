@@ -97,7 +97,7 @@ public class AnalyticsRepository {
 			select count(*) from agent_run where status = 'AWAITING_APPROVAL' and is_deleted = false
 			""";
 
-	/** Looks up the first run of each agent, because no index starts with the time. Deleted agents still have rows. */
+	/** Looks up the first run of each agent. Deleted agents still have rows. */
 	private static final String OLDEST_START = """
 			select min(o.started_at) from agent g cross join lateral (
 			select r.started_at from agent_run r where r.agent_id = g.id and r.is_deleted = false

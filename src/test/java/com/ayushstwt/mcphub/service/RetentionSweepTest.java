@@ -81,7 +81,7 @@ class RetentionSweepTest {
 
 		assertThat(everything()).isEqualTo(before);
 		assertThat(output).doesNotContain("Retention deleted");
-		assertThat(off.preview()).returns(false, RetentionPreviewResponse::enabled)
+		assertThat(off.preview(null)).returns(false, RetentionPreviewResponse::enabled)
 			.returns(null, RetentionPreviewResponse::cutoff);
 		assertPreview(off, 0, 0, 0);
 	}
@@ -104,6 +104,27 @@ class RetentionSweepTest {
 		assertPreview(service, 0, 0, 0);
 		assertThat(output).contains("Retention deleted 5 runs in 1 batches");
 		assertNothingPrivate(output);
+	}
+
+	/** The setting stays off. */
+	@Test
+	void thePreviewOfAPeriodIsWhatASweepWithItDeletes() {
+		RetentionService off = service(0, 200, System::nanoTime);
+		for (int days : new int[] { 3650, 101, 30, 7 }) {
+			RetentionPreviewResponse preview = off.preview(days);
+			List<Long> before = counts();
+
+			service(days, 200, System::nanoTime).sweep();
+
+			List<Long> after = counts();
+			assertThat(preview).returns(false, RetentionPreviewResponse::enabled)
+				.returns(days, RetentionPreviewResponse::runsDays)
+				.returns(before.get(1) - after.get(1), RetentionPreviewResponse::approvalsToDelete)
+				.returns(before.get(2) - after.get(2), RetentionPreviewResponse::stepsToDelete)
+				.returns(before.get(3) - after.get(3), RetentionPreviewResponse::runsToDelete);
+			assertThat(preview.runsToDelete()).isEqualTo(days < 100 ? 5 : 0);
+			assertThat(preview).isNotEqualTo(off.preview(null));
+		}
 	}
 
 	@Test
@@ -131,7 +152,7 @@ class RetentionSweepTest {
 		RetentionService service = new RetentionService(retention, analytics, properties(30, 200), transactionManager,
 				lateEvening, System::nanoTime);
 
-		assertThat(service.preview().cutoff()).isEqualTo("2026-03-01T00:00:00Z");
+		assertThat(service.preview(null).cutoff()).isEqualTo("2026-03-01T00:00:00Z");
 		assertPreview(service, 1, 2, 1);
 		service.sweep();
 
@@ -257,7 +278,7 @@ class RetentionSweepTest {
 	}
 
 	private static void assertPreview(RetentionService service, long runs, long steps, long approvals) {
-		assertThat(service.preview()).returns(runs, RetentionPreviewResponse::runsToDelete)
+		assertThat(service.preview(null)).returns(runs, RetentionPreviewResponse::runsToDelete)
 			.returns(steps, RetentionPreviewResponse::stepsToDelete)
 			.returns(approvals, RetentionPreviewResponse::approvalsToDelete);
 	}

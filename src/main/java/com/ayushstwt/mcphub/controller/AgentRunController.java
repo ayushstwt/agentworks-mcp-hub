@@ -1,6 +1,7 @@
 package com.ayushstwt.mcphub.controller;
 
 import java.net.URI;
+import java.time.LocalDate;
 import java.util.List;
 
 import com.ayushstwt.mcphub.constants.RunStatus;
@@ -21,6 +22,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -37,19 +39,26 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class AgentRunController {
 
+	private static final String DATE = "uuuu-MM-dd";
+
+	private static final Sort NEWEST_FIRST = Sort.by(Sort.Direction.DESC, "startedAt", "id");
+
 	private static final String FINISHED_EXAMPLE = """
 			{
 			  "status": "success",
 			  "message": "Run finished with status COMPLETED",
 			  "data": {
-			    "id": 100, "agentId": 1, "status": "COMPLETED",
+			    "id": 100, "agentId": 1, "agentName": "Assistant", "status": "COMPLETED",
 			    "inputMessage": "What is 17 plus 25?", "finalAnswer": "17 plus 25 is 42.", "errorCode": null,
 			    "promptTokens": 310, "completionTokens": 54,
 			    "startedAt": "2026-01-15T10:15:30Z", "finishedAt": "2026-01-15T10:15:32Z",
 			    "steps": [
-			      {"seq": 1, "type": "MODEL_CALL", "toolId": null, "toolName": null, "outcome": "SUCCESS", "durationMs": 640},
-			      {"seq": 2, "type": "TOOL_CALL", "toolId": 10, "toolName": "calc.add", "outcome": "SUCCESS", "durationMs": 35},
-			      {"seq": 3, "type": "MODEL_CALL", "toolId": null, "toolName": null, "outcome": "SUCCESS", "durationMs": 410}
+			      {"seq": 1, "type": "MODEL_CALL", "toolId": null, "toolName": null,
+			       "outcome": "SUCCESS", "durationMs": 640, "approvalId": null},
+			      {"seq": 2, "type": "TOOL_CALL", "toolId": 10, "toolName": "calc.add",
+			       "outcome": "SUCCESS", "durationMs": 35, "approvalId": null},
+			      {"seq": 3, "type": "MODEL_CALL", "toolId": null, "toolName": null,
+			       "outcome": "SUCCESS", "durationMs": 410, "approvalId": null}
 			    ]
 			  },
 			  "timestamp": "2026-01-15T10:15:32Z"
@@ -60,16 +69,18 @@ public class AgentRunController {
 			  "status": "success",
 			  "message": "Run retrieved",
 			  "data": {
-			    "id": 100, "agentId": 1, "status": "COMPLETED",
+			    "id": 100, "agentId": 1, "agentName": "Assistant", "status": "COMPLETED",
 			    "inputMessage": "What is 17 plus 25?", "finalAnswer": "17 plus 25 is 42.", "errorCode": null,
 			    "promptTokens": 310, "completionTokens": 54,
 			    "startedAt": "2026-01-15T10:15:30Z", "finishedAt": "2026-01-15T10:15:32Z",
 			    "steps": [
-			      {"seq": 1, "type": "MODEL_CALL", "toolId": null, "toolName": null, "outcome": "SUCCESS", "durationMs": 640},
+			      {"seq": 1, "type": "MODEL_CALL", "toolId": null, "toolName": null,
+			       "outcome": "SUCCESS", "durationMs": 640, "approvalId": null},
 			      {"seq": 2, "type": "TOOL_CALL", "toolId": 10, "toolName": "calc.add",
-			       "arguments": "{\\"a\\":17,\\"b\\":25}", "result": "42", "outcome": "SUCCESS", "durationMs": 35},
+			       "arguments": "{\\"a\\":17,\\"b\\":25}", "result": "42",
+			       "outcome": "SUCCESS", "durationMs": 35, "approvalId": null},
 			      {"seq": 3, "type": "MODEL_CALL", "toolId": null, "toolName": null,
-			       "result": "17 plus 25 is 42.", "outcome": "SUCCESS", "durationMs": 410}
+			       "result": "17 plus 25 is 42.", "outcome": "SUCCESS", "durationMs": 410, "approvalId": null}
 			    ]
 			  },
 			  "timestamp": "2026-01-15T10:16:00Z"
@@ -80,15 +91,15 @@ public class AgentRunController {
 			  "status": "success",
 			  "message": "Run is waiting for approval",
 			  "data": {
-			    "id": 100, "agentId": 1, "status": "AWAITING_APPROVAL",
+			    "id": 100, "agentId": 1, "agentName": "Assistant", "status": "AWAITING_APPROVAL",
 			    "inputMessage": "Mail the result to test@example.com", "finalAnswer": null, "errorCode": null,
 			    "promptTokens": 210, "completionTokens": 31,
 			    "startedAt": "2026-01-15T10:15:30Z", "finishedAt": null,
 			    "steps": [
 			      {"seq": 1, "type": "MODEL_CALL", "toolId": null, "toolName": null, "outcome": "SUCCESS",
-			       "durationMs": 640, "recordedAt": "2026-01-15T10:15:31Z"},
+			       "durationMs": 640, "recordedAt": "2026-01-15T10:15:31Z", "approvalId": null},
 			      {"seq": 2, "type": "APPROVAL_REQUESTED", "toolId": 11, "toolName": "mail.send_email",
-			       "outcome": "PENDING", "durationMs": 0, "recordedAt": "2026-01-15T10:15:31Z"}
+			       "outcome": "PENDING", "durationMs": 0, "recordedAt": "2026-01-15T10:15:31Z", "approvalId": 7}
 			    ],
 			    "pendingApprovalIds": [7],
 			    "approvals": [
@@ -100,6 +111,24 @@ public class AgentRunController {
 			    ]
 			  },
 			  "timestamp": "2026-01-15T10:15:31Z"
+			}""";
+
+	private static final String LIST_EXAMPLE = """
+			{
+			  "status": "success",
+			  "message": "Runs retrieved",
+			  "data": [
+			    {"id": 101, "agentId": 2, "agentName": "Mail agent", "status": "FAILED",
+			     "inputMessage": "Mail the result to test@example.com", "finalAnswer": null, "errorCode": "E024",
+			     "promptTokens": 0, "completionTokens": 0,
+			     "startedAt": "2026-01-15T10:20:00Z", "finishedAt": "2026-01-15T10:20:01Z"},
+			    {"id": 100, "agentId": 1, "agentName": "Calculator", "status": "COMPLETED",
+			     "inputMessage": "What is 17 plus 25?", "finalAnswer": "17 plus 25 is 42.", "errorCode": null,
+			     "promptTokens": 310, "completionTokens": 54,
+			     "startedAt": "2026-01-15T10:15:30Z", "finishedAt": "2026-01-15T10:15:32Z"}
+			  ],
+			  "metadata": {"currentPage": 0, "pageSize": 20, "totalPages": 1, "totalItems": 2},
+			  "timestamp": "2026-01-15T10:21:00Z"
 			}""";
 
 	private static final String BUSY_EXAMPLE = """
@@ -153,7 +182,26 @@ public class AgentRunController {
 			@RequestParam(defaultValue = "0") @Min(0) int page,
 			@RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
 		Page<AgentRunResponse> result = runService.list(id,
-				PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "startedAt", "id")));
+				PageRequest.of(page, size, NEWEST_FIRST));
+		return ResponseEntity
+			.ok(ApiResponse.success("Runs retrieved", result.getContent(), PageMetadata.from(result)));
+	}
+
+	@Operation(summary = "List the runs of all agents",
+			description = "Newest first, without steps. Also contains the runs of deleted agents. from and to are the "
+					+ "UTC days on which the runs started, both included. Give both or neither.")
+	@io.swagger.v3.oas.annotations.responses.ApiResponse(responseCode = "200", description = "Found",
+			useReturnTypeSchema = true, content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
+					examples = @ExampleObject(LIST_EXAMPLE)))
+	@GetMapping("/runs")
+	public ResponseEntity<ApiResponse<List<AgentRunResponse>>> search(
+			@RequestParam(required = false) RunStatus status, @RequestParam(required = false) Long agentId,
+			@RequestParam(required = false) @DateTimeFormat(pattern = DATE) LocalDate from,
+			@RequestParam(required = false) @DateTimeFormat(pattern = DATE) LocalDate to,
+			@RequestParam(defaultValue = "0") @Min(0) int page,
+			@RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
+		Page<AgentRunResponse> result = runService.search(status, agentId, from, to,
+				PageRequest.of(page, size, NEWEST_FIRST));
 		return ResponseEntity
 			.ok(ApiResponse.success("Runs retrieved", result.getContent(), PageMetadata.from(result)));
 	}

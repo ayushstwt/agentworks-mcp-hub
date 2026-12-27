@@ -16,8 +16,8 @@ scratch, or skip them. MCP Hub gives you one place to handle that.
 communication, and developers who do not want to rebuild permissions and audit trails for every agent. It runs on your own
 server and stores its data there. What an agent works on is sent to the model provider and to the tools it uses.
 
-**Status:** backend API. The registry, agents, traced runs, the human approval flow and run analytics work today. A web UI
-is [planned](#roadmap).
+**Status:** backend API. The registry, agents, traced runs, the human approval flow and run analytics work today. An
+optional [web UI](https://github.com/ayushstwt/agentworks-mcp-hub-web) for approvals and runs has a repository of its own.
 
 ## Features
 
@@ -201,16 +201,17 @@ For anything else, look at `docker compose -f compose.full.yaml logs app`.
 | `PUT /api/v1/agents/{id}/tools` | Admin | Replace the list of tools it may use |
 | `POST /api/v1/agents/{id}/runs` | Admin | Run the agent and wait until it answers or needs an approval |
 | `GET /api/v1/agents/{id}/runs` | Admin | Its runs, newest first (`page`, `size`) |
+| `GET /api/v1/runs` | Admin | Runs of all agents, newest first (`status`, `agentId`, `from`, `to`, `page`, `size`) |
 | `GET /api/v1/runs/{runId}` | Admin | One run with all its steps and approvals |
 | `POST /api/v1/runs/{runId}/cancel` | Admin | Cancel a run that waits for approval |
-| `GET /api/v1/approvals` | Admin | Approvals, newest first (`status`, `agentId`, `page`, `size`) |
+| `GET /api/v1/approvals` | Admin | Approvals, newest first (`status`, `agentId`, `sort`, `page`, `size`) |
 | `GET /api/v1/approvals/{id}` | Admin | One approval with everything needed to decide |
 | `POST /api/v1/approvals/{id}/decision` | Admin | `{"decision": "APPROVE"}` or `"DENY"`, with an optional `reason` |
 | `GET /api/v1/analytics/summary` | Admin | Totals of all runs in a range of days (`from`, `to`) |
 | `GET /api/v1/analytics/daily` | Admin | The same range, day by day (`from`, `to`) |
 | `GET /api/v1/analytics/tools` | Admin | Per tool, most calls first (`from`, `to`, `limit`) |
 | `GET /api/v1/analytics/agents` | Admin | Per agent, most runs first (`from`, `to`, `limit`) |
-| `GET /api/v1/retention/preview` | Admin | What [retention](#retention) would delete now. Deletes nothing |
+| `GET /api/v1/retention/preview` | Admin | What [retention](#retention) would delete now (`days`). Deletes nothing |
 | `GET /actuator/health` | Anyone | Whether the hub and its database are up |
 | `GET /swagger-ui.html`, `GET /v3/api-docs` | Anyone, if switched on | API documentation, off by default |
 
@@ -222,6 +223,13 @@ For anything else, look at `docker compose -f compose.full.yaml logs app`.
 - `discoveryComplete` is false if a limit, a timeout or an error kept the hub from reading all tools. Such a check adds
   and updates tools, but never removes any.
 - Only the Streamable HTTP transport and the MCP specification up to 2025-11-25 (`"protocol": "LEGACY"`) are supported.
+- `GET /api/v1/runs` also has the runs of deleted agents. `from` and `to` are the UTC days on which a run started, both
+  included. Give both or neither; the range can have up to `MCPHUB_ANALYTICS_MAX_RANGE_DAYS` days. Without them you get the
+  runs of all time.
+- `sort` of the approvals is `requestedAt` (newest first) or `expiresAt` (earliest expiry first). To see what is urgent, use
+  `status=PENDING&sort=expiresAt`. Without the status, approvals that expired long ago come first.
+- An invalid `sort` of the approvals or `days` of the retention preview is refused with `E005`. Earlier versions ignored both.
+- Lists of runs and approvals have the `agentName`, also of deleted agents.
 
 Errors have the same shape as successful responses, with a stable `errorCode`:
 
@@ -328,6 +336,9 @@ step has its type, tool, arguments, result, outcome (`SUCCESS`, `ERROR`, `DENIED
 message, the answer and the number of tokens.
 
 - Only the visible text of the model is kept, never its reasoning.
+- `approvalId` of a step is the approval that it requested, or that the hub denied without asking anyone. It is `null` for all
+  other steps. That includes the later decision about a request (`APPROVAL_DECIDED`), because the trace does not record which
+  approval it was for, and any step that does not clearly fit its approval. `approvals` of the run has all decisions.
 - Texts are redacted and then cut to `MCPHUB_RUNS_MAX_TOOL_RESULT_CHARS`.
 - With `MCPHUB_RUNS_STORE_CONTENT=false` only metadata is stored: tool names, outcomes, durations and token counts. The
   answer is then only part of the response that started the run.
@@ -480,21 +491,24 @@ A period is recommended in production, because traces contain texts and the data
 **Deleted runs cannot be brought back.** Before you switch it on:
 
 1. Back up the database, see [Production notes](#production-notes).
-2. Set the days and restart the hub. The first sweep comes one `MCPHUB_RETENTION_SWEEP_INTERVAL` later, so by default you
-   have an hour to look at the preview:
+2. See what a period would delete, here 90 days. This works while retention is off:
 
    ```powershell
-   (Invoke-RestMethod "$api/retention/preview" @json).data
+   (Invoke-RestMethod "$api/retention/preview?days=90" @json).data
    ```
 
    `$api` and `$json` are from the [Quickstart](#quickstart).
-3. If the numbers are not what you expect, set the days back to `0` and restart before that hour is over.
+3. Set the days and restart the hub. The first sweep comes one `MCPHUB_RETENTION_SWEEP_INTERVAL` later, so by default you
+   have an hour to look at the preview without `days`, which uses the setting. If the numbers are not what you expect, set
+   the days back to `0` and restart before that hour is over.
 
-The preview deletes nothing. While retention is off, `cutoff` is `null` and all counts are 0.
+The preview deletes nothing. `days` can be 7 to 3650, as in the setting. Without `days` and with retention off, `cutoff` is
+`null` and all counts are 0.
 
 | Field | Definition |
 |---|---|
-| `enabled`, `runsDays` | The setting. 0 days means off |
+| `enabled` | Whether retention is switched on, whatever `days` says |
+| `runsDays` | The requested `days`, otherwise the setting. 0 means off |
 | `cutoff` | 00:00 UTC of the day that is `runsDays` days ago. Runs that finished before it are due |
 | `runsToDelete`, `stepsToDelete`, `approvalsToDelete` | **Everything that is due.** One sweep can delete less if its time runs out; the next one goes on |
 | `oldestRunStartedAt` | When the oldest run that exists now started, whatever its status is |
@@ -522,8 +536,9 @@ setup, and neither do several. Give all of them the same settings.
 If you need the space back after a large first deletion, run `VACUUM FULL` at a quiet time. It locks each table while it
 works and needs free space for a copy.
 
-**Updating a large database.** The update to this version creates an index on `agent_run`, even if retention stays off. Until
-it is done, nothing can write to that table. This is brief, but on a large existing database do it at a quiet time.
+**Updating a large database.** Two updates create an index on `agent_run`, even if retention stays off: the one that brought
+retention and the one that brought `GET /api/v1/runs`. Until an index is done, nothing can write to that table. This is brief,
+but on a large existing database do it at a quiet time.
 
 ## Configuration
 
@@ -563,7 +578,7 @@ Set these as environment variables or in `.env`. If a variable is set in both pl
 | `MCPHUB_APPROVALS_MAX_ARGUMENTS_CHARS` | `mcphub.approvals.max-arguments-chars` | `4000` | Longer arguments are denied without asking, at most 32000 |
 | `MCPHUB_APPROVALS_MAX_STATE_CHARS` | `mcphub.approvals.max-state-chars` | `2000000` | Size of the saved conversation of a paused run |
 | `MCPHUB_APPROVALS_SWEEP_INTERVAL` | `mcphub.approvals.sweep-interval` | `1m` | How often expired approvals and waiting runs are looked for |
-| `MCPHUB_ANALYTICS_MAX_RANGE_DAYS` | `mcphub.analytics.max-range-days` | `90` | Days in one analytics request, at most 366 |
+| `MCPHUB_ANALYTICS_MAX_RANGE_DAYS` | `mcphub.analytics.max-range-days` | `90` | Days in one analytics request and in one date range of `GET /api/v1/runs`, at most 366 |
 | `MCPHUB_ANALYTICS_QUERY_TIMEOUT` | `mcphub.analytics.query-timeout` | `10s` | Time for one analytics query, at most 5 minutes. The summary needs five queries. Also used for the retention preview |
 | `MCPHUB_RETENTION_RUNS_DAYS` | `mcphub.retention.runs-days` | `0` | Days that finished runs are kept, from 7 to 3650. 0 keeps them forever |
 | `MCPHUB_RETENTION_BATCH_SIZE` | `mcphub.retention.batch-size` | `200` | Runs deleted in one transaction, at most 2000 |
@@ -679,6 +694,8 @@ the dot in `serverSlug.toolName`; other providers may reject it.
 
 - There is one admin key for everything. Traces cannot tell which person approved something.
 - Failed logins are not throttled.
+- `GET /api/v1/runs` without a filter reads the whole table to count all runs, which takes about 25 to 50 ms with 100,000 runs.
+  The page itself comes from an index. [Retention](#retention) keeps the table, and so this time, bounded.
 - `MCPHUB_RUNS_MAX_CONCURRENT` counts per process, not across several instances.
 - A tool call that a timeout, crash or shutdown cuts off may be half done.
 - `SAFE` is a human judgement. The hub does not check what a tool really does.
@@ -689,7 +706,6 @@ For [analytics](#analytics):
 
 - They only reflect data that still exists. [Retention](#retention) is off by default, and without it, queries that read
   steps get slower as the data grows. With it, the numbers of deleted runs are lost, because no totals are saved.
-- Finding the runs of a range quickly without an index of its own relies on PostgreSQL 18. Older versions read more.
 - Token counts come from the provider and are lower bounds: model calls that failed or were cut off add nothing, and
   an interrupted run loses the tokens since its start or last pause.
 - If an admin approved a call but the hub denied it when the run went on, the approval is recorded as denied by the hub. It
@@ -701,7 +717,17 @@ For [analytics](#analytics):
 - **HTTPS.** The hub speaks plain HTTP and its port is only published on `127.0.0.1`. Put a reverse proxy with HTTPS on the
   same machine in front of it, and restrict who can reach it. Give the proxy a timeout longer than `MCPHUB_RUNS_TIMEOUT`,
   because starting a run waits for its result.
-- **Admin key.** Never put it into a browser, an app or anything else that others can read. It can do everything.
+- **Admin key.** It can do everything. Do not store it in a web page, an app or anything else that others can read, and do not
+  enter it on a machine or in a network you do not trust. The optional [web UI](https://github.com/ayushstwt/agentworks-mcp-hub-web) is a
+  deliberate exception, because there is no weaker login yet:
+  - It keeps the key in memory only, unless you check "Remember for this tab". Then the key is also in the `sessionStorage` of
+    that tab, which some browsers write to the disk.
+  - It is made to run on the same origin as the API, behind a reverse proxy, so `MCPHUB_CORS_ALLOWED_ORIGINS` stays empty.
+  - It comes with a strict Content-Security-Policy, which your proxy has to send.
+  - It forgets the key after a time without input, 15 minutes by default.
+
+  These risks remain: a malicious browser extension or a compromised dependency of the UI can read the key, there is only one
+  admin identity, and the hub does not throttle failed logins. Limit requests and access in the proxy.
 - **Database.** `compose.full.yaml` does not publish its port. Keep it that way.
 - **Secrets in containers.** They are not in the image, but anyone with access to Docker on the machine can read the
   environment of a container with `docker inspect`. Limit that access. Docker secrets are on the [roadmap](#roadmap).
@@ -749,7 +775,7 @@ vulnerability.
 | 4. Packaging | Docker, CI and release polish | done |
 | 5. Run analytics | Numbers per day, tool and agent from the recorded traces | done |
 | 6. Retention | Delete old runs after a set time | done |
-| 7. Web UI | Web interface, in a repository of its own | planned |
+| 7. Web UI | [Web interface](https://github.com/ayushstwt/agentworks-mcp-hub-web) for approvals and runs, in a repository of its own | first version |
 
 Later: saved totals for deleted runs, the hub as an MCP server that offers the approved tools through one endpoint, user accounts
 with approvers per user,
