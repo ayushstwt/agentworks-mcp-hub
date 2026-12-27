@@ -27,13 +27,14 @@ public record McpHubProperties(
 		@DefaultValue Cors cors,
 		@Valid @DefaultValue Registry registry,
 		@Valid @DefaultValue Runs runs,
-		@Valid @DefaultValue Approvals approvals) {
+		@Valid @DefaultValue Approvals approvals,
+		@Valid @DefaultValue Analytics analytics) {
 
 	/** Leaves out the keys. */
 	@Override
 	public String toString() {
 		return "McpHubProperties[docs=" + docs + ", cors=" + cors + ", registry=" + registry + ", runs=" + runs
-				+ ", approvals=" + approvals + "]";
+				+ ", approvals=" + approvals + ", analytics=" + analytics + "]";
 	}
 
 	public record Docs(@Name("public") @DefaultValue("false") boolean isPublic) {
@@ -104,6 +105,17 @@ public record McpHubProperties(
 			@Min(1) @Max(32_000) @DefaultValue("4000") int maxArgumentsChars,
 			@Min(1) @Max(10_000_000) @DefaultValue("2000000") int maxStateChars,
 			@NotNull @DurationMin(millis = 100) @DefaultValue("1m") Duration sweepInterval) {
+	}
+
+	/**
+	 * Limits of analytics. The upper bounds are fixed.
+	 *
+	 * @param maxRangeDays days in one request, including the first and the last
+	 * @param queryTimeout time for one database query; a request can need a few
+	 */
+	public record Analytics(
+			@Min(1) @Max(366) @DefaultValue("90") int maxRangeDays,
+			@NotNull @DurationMin(millis = 1) @DurationMax(minutes = 5) @DefaultValue("10s") Duration queryTimeout) {
 	}
 
 }

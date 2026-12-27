@@ -48,6 +48,19 @@ class RunLimitsTest {
 	}
 
 	@Test
+	void theDefaultsOfAnalyticsAreValid() {
+		context.run(started -> assertThat(started.getBean(McpHubProperties.class).analytics())
+			.returns(90, McpHubProperties.Analytics::maxRangeDays)
+			.returns(Duration.ofSeconds(10), McpHubProperties.Analytics::queryTimeout));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "max-range-days=0", "max-range-days=367", "query-timeout=0s", "query-timeout=6m" })
+	void rejectsAnalyticsValuesOutsideTheBounds(String property) {
+		context.withPropertyValues("mcphub.analytics." + property).run(started -> assertThat(started).hasFailed());
+	}
+
+	@Test
 	void oneReadRetryIsTheDefault() {
 		context.run(started -> assertThat(started.getBean(McpHubProperties.class).registry().readRetries())
 			.isEqualTo(1));

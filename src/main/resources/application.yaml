@@ -112,3 +112,6 @@ mcphub:
     max-arguments-chars: ${MCPHUB_APPROVALS_MAX_ARGUMENTS_CHARS:4000}
     max-state-chars: ${MCPHUB_APPROVALS_MAX_STATE_CHARS:2000000}
     sweep-interval: ${MCPHUB_APPROVALS_SWEEP_INTERVAL:1m}
+  analytics:
+    max-range-days: ${MCPHUB_ANALYTICS_MAX_RANGE_DAYS:90}
+    query-timeout: ${MCPHUB_ANALYTICS_QUERY_TIMEOUT:10s}

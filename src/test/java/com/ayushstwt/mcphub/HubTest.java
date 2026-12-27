@@ -34,6 +34,7 @@ import org.springframework.context.annotation.Import;
 		"mcphub.approvals.max-state-chars=100000",
 		// Tests start the sweeps themselves.
 		"mcphub.approvals.sweep-interval=1h",
+		"mcphub.analytics.max-range-days=31", "mcphub.analytics.query-timeout=3s",
 		"GROQ_API_KEY=" + HubTest.PROVIDER_KEY, "GROQ_MODEL=dummy-model",
 		// Nothing listens there, so no test can reach the real provider.
 		"spring.ai.openai.base-url=http://127.0.0.1:1/v1" })

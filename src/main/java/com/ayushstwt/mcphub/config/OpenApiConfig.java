@@ -13,7 +13,8 @@ import org.springframework.context.annotation.Configuration;
 @Configuration(proxyBeanMethods = false)
 @OpenAPIDefinition(
 		info = @Info(title = "AgentWorks MCP Hub API", version = "v1",
-				description = "Registers MCP servers, lists the tools they offer, and runs agents that use them."),
+				description = "Registers MCP servers, lists the tools they offer, runs agents that use them, "
+						+ "and reports numbers about the runs."),
 		security = @SecurityRequirement(name = OpenApiConfig.ADMIN_KEY))
 @SecurityScheme(name = OpenApiConfig.ADMIN_KEY, type = SecuritySchemeType.APIKEY, in = SecuritySchemeIn.HEADER,
 		paramName = AdminKeyAuthenticationFilter.HEADER)

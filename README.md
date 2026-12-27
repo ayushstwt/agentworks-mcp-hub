@@ -16,8 +16,8 @@ scratch, or skip them. MCP Hub gives you one place to handle that.
 communication, and developers who do not want to rebuild permissions and audit trails for every agent. It runs on your own
 server and stores its data there. What an agent works on is sent to the model provider and to the tools it uses.
 
-**Status:** backend API. The registry, agents, traced runs and the human approval flow work today. Run analytics and a web
-UI are [planned](#roadmap).
+**Status:** backend API. The registry, agents, traced runs, the human approval flow and run analytics work today. A web UI
+is [planned](#roadmap).
 
 ## Features
 
@@ -26,6 +26,7 @@ UI are [planned](#roadmap).
   definition changes later is pulled back for review.
 - **Human approval.** A sensitive tool pauses the run until a person approves the exact call. The pause survives a restart.
 - **Traces.** Every run records which tool was called, with which input, and what came back, with secrets redacted.
+- **Analytics.** Success rates, durations, tokens, tool errors and approval times, per day, tool and agent.
 - **Protected secrets.** Credentials of MCP servers are encrypted and never returned.
 - **Guarded connections.** Internal addresses are blocked unless you allow them (SSRF protection).
 - **Limits** on steps, tool calls, time, text sizes and parallel runs.
@@ -204,6 +205,10 @@ For anything else, look at `docker compose -f compose.full.yaml logs app`.
 | `GET /api/v1/approvals` | Admin | Approvals, newest first (`status`, `agentId`, `page`, `size`) |
 | `GET /api/v1/approvals/{id}` | Admin | One approval with everything needed to decide |
 | `POST /api/v1/approvals/{id}/decision` | Admin | `{"decision": "APPROVE"}` or `"DENY"`, with an optional `reason` |
+| `GET /api/v1/analytics/summary` | Admin | Totals of all runs in a range of days (`from`, `to`) |
+| `GET /api/v1/analytics/daily` | Admin | The same range, day by day (`from`, `to`) |
+| `GET /api/v1/analytics/tools` | Admin | Per tool, most calls first (`from`, `to`, `limit`) |
+| `GET /api/v1/analytics/agents` | Admin | Per agent, most runs first (`from`, `to`, `limit`) |
 | `GET /actuator/health` | Anyone | Whether the hub and its database are up |
 | `GET /swagger-ui.html`, `GET /v3/api-docs` | Anyone, if switched on | API documentation, off by default |
 
@@ -247,6 +252,7 @@ Errors have the same shape as successful responses, with a stable `errorCode`:
 | `E030` | 429 | Too many approvals are pending |
 | `E031` | 409 | The run is not waiting for an approval |
 | `E032` | 500 | The state of the paused run is too large or cannot be read |
+| `E033` | 503 | An analytics query took longer than `MCPHUB_ANALYTICS_QUERY_TIMEOUT`. Try a shorter range |
 | `INTERNAL_ERROR` | 500 | Unexpected error |
 
 Once a run has started, the answer is always 201. A later problem is in `errorCode` of the run, not in the HTTP status.
@@ -388,6 +394,74 @@ a single pending approval, and never stored in readable form. Since nobody waits
 A run is taken out of its pause only once. If the hub crashes after that, the run is not repeated but fails with `E026`, and
 an approved call may be half done. `executedAt` of the approval tells you whether the call was started.
 
+## Analytics
+
+Four read-only endpoints calculate numbers from the stored runs. They never return texts: no messages, answers, arguments,
+results, prompts or reasons. `MCPHUB_RUNS_STORE_CONTENT=false` does not change any number.
+
+```powershell
+(Invoke-RestMethod "$api/analytics/summary?from=2026-01-09&to=2026-01-15" @json).data
+(Invoke-RestMethod "$api/analytics/daily" @json).data | Format-Table
+(Invoke-RestMethod "$api/analytics/tools?limit=10" @json).data | Format-Table
+(Invoke-RestMethod "$api/analytics/agents" @json).data | Format-Table
+```
+
+`$api` and `$json` are from the [Quickstart](#quickstart).
+
+- `from` and `to` are UTC days like `2026-01-15`, and both are included. Give both or neither. Without them you get the last
+  7 days including today, or fewer if `MCPHUB_ANALYTICS_MAX_RANGE_DAYS` is lower. An invalid range is refused with `E005`.
+- **A run counts on the UTC day it started**, together with all its steps and approvals, even if they came later.
+- `limit` is 20 by default and at most 100. Tools with the same number of calls are sorted by name, agents with the same
+  number of runs by id.
+- Rates go from 0 to 1. Rates, averages and percentiles are `null` if there is nothing to calculate them from. Percentiles
+  are interpolated between the two nearest values.
+
+### Run numbers
+
+A run is *finished* in every status except `RUNNING` and `AWAITING_APPROVAL`.
+
+| Field | Definition |
+|---|---|
+| `runs`, `runsByStatus` | Runs that started in the range, by the status they have now |
+| `successRate` | `COMPLETED` out of `COMPLETED`, `FAILED`, `TIMED_OUT` and `MAX_STEPS_REACHED`. `CANCELLED` is left out, because that was the choice of an admin, and so are runs that are not finished |
+| `completed`, `failed` (daily) | `failed` is `FAILED`, `TIMED_OUT` and `MAX_STEPS_REACHED` together, so `completed` + `failed` is what the success rate is divided by. In `runsByStatus`, `FAILED` is only that status |
+| `averageDurationMs`, `p95DurationMs` (summary) | Active time of finished runs, **without the time they waited for approvals** |
+| `runsWithMeasuredDuration` | How many runs these two durations cover |
+| `averageSteps` | Model calls per finished run, as in `MCPHUB_RUNS_MAX_STEPS`. Tool calls and approvals are not steps in this sense |
+| `promptTokens`, `completionTokens` | Sum over all runs in the range. A lower bound, see [Known limits](#known-limits) |
+| `awaitingApprovalNow` | Runs that are paused right now. **Ignores the date range** |
+
+The durations leave out finished runs without a reliable active time. A run that was interrupted (`E026`) was ended later by
+the hub, and the time since its start or last pause is lost. An active time of 0 means that it was never recorded, for
+example because the run is older than the approval flow, which introduced it. Counting either would make runs look faster
+than they are.
+
+### Tool numbers
+
+| Field | Definition |
+|---|---|
+| `toolCalls`, `calls` | `TOOL_CALL` steps of the traces, including denied ones |
+| `toolErrors`, `errors` | Calls that failed or were cut off by the end of the run |
+| `toolDenied`, `denied` | Calls that were not executed, whoever or whatever denied them. Includes tools that were withheld when a run connected |
+| `errorRate` | Errors out of the executed calls, so without denied ones |
+| `averageDurationMs` (tools) | Of the executed calls |
+| `neededApproval` | Approvals requested for this tool. Can be higher than `calls`, because a call whose approval expired, was cancelled or is still pending has no `TOOL_CALL` step |
+
+Tools have the name `serverSlug.toolName` that they were called by. Names that the model made up are counted together as
+`[unknown tool]`, because they are text of the model.
+
+### Approval numbers
+
+| Field | Definition |
+|---|---|
+| `requested`, `approvalsRequested` | All approvals of the runs, including calls that the hub denied without asking anyone |
+| `approved`, `denied`, `pending`, `expired`, `cancelled` | By their status now. Together they are `requested` |
+| `deniedByHub` | The part of `denied` that no admin decided |
+| `medianWaitMs`, `p95WaitMs` | From the request to the decision, only if an admin approved or denied. Expired, cancelled and pending approvals and denials by the hub are left out |
+| `approvalDenialRate` (agents) | Denied by an admin, out of what an admin approved or denied |
+
+Deleted agents are included with their last name. Agents without runs in the range are left out.
+
 ## Configuration
 
 Set these as environment variables or in `.env`. If a variable is set in both places, the environment wins.
@@ -426,6 +500,8 @@ Set these as environment variables or in `.env`. If a variable is set in both pl
 | `MCPHUB_APPROVALS_MAX_ARGUMENTS_CHARS` | `mcphub.approvals.max-arguments-chars` | `4000` | Longer arguments are denied without asking, at most 32000 |
 | `MCPHUB_APPROVALS_MAX_STATE_CHARS` | `mcphub.approvals.max-state-chars` | `2000000` | Size of the saved conversation of a paused run |
 | `MCPHUB_APPROVALS_SWEEP_INTERVAL` | `mcphub.approvals.sweep-interval` | `1m` | How often expired approvals and waiting runs are looked for |
+| `MCPHUB_ANALYTICS_MAX_RANGE_DAYS` | `mcphub.analytics.max-range-days` | `90` | Days in one analytics request, at most 366 |
+| `MCPHUB_ANALYTICS_QUERY_TIMEOUT` | `mcphub.analytics.query-timeout` | `10s` | Time for one analytics query, at most 5 minutes. The summary needs four queries |
 | `MCPHUB_SHUTDOWN_TIMEOUT` | `spring.lifecycle.timeout-per-shutdown-phase` | `30s` | How long a shutdown waits for running requests |
 | `POSTGRES_HOST`, `POSTGRES_PORT` | | `localhost`, `5432` | Database address |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | | required | Database name and login |
@@ -542,6 +618,17 @@ the dot in `serverSlug.toolName`; other providers may reject it.
 - DNS rebinding is made harder but not ruled out, see [Addresses](#addresses-ssrf).
 - Only Streamable HTTP and the MCP specification up to 2025-11-25 are supported.
 
+For [analytics](#analytics):
+
+- They only reflect data that still exists. Runs and steps are not purged yet; retention is planned. Until then, queries
+  that read steps get slower as the data grows. The choice of indexes should be looked at again when retention is built.
+- Finding the runs of a range quickly without an index of its own relies on PostgreSQL 18. Older versions read more.
+- Token counts come from the provider and are lower bounds: model calls that failed or were cut off add nothing, and
+  an interrupted run loses the tokens since its start or last pause.
+- If an admin approved a call but the hub denied it when the run went on, the approval is recorded as denied by the hub. It
+  no longer counts as approved by an admin, and its wait time is lost.
+- Tools that are withheld when a run connects count as denied calls, although the model never asked for them.
+
 ## Production notes
 
 - **HTTPS.** The hub speaks plain HTTP and its port is only published on `127.0.0.1`. Put a reverse proxy with HTTPS on the
@@ -591,10 +678,11 @@ vulnerability.
 | 2. Agents | Risk levels, agents with a tool allowlist, runs with a trace | done |
 | 3. Approval | Human approval before a sensitive tool runs | done |
 | 4. Packaging | Docker, CI and release polish | done |
-| 5. Run analytics | Evaluate the recorded traces | planned |
+| 5. Run analytics | Numbers per day, tool and agent from the recorded traces | done |
 | 6. Web UI | Web interface, in a repository of its own | planned |
 
-Later: the hub as an MCP server that offers the approved tools through one endpoint, user accounts with approvers per user,
+Later: retention for old runs, the hub as an MCP server that offers the approved tools through one endpoint, user accounts
+with approvers per user,
 public widget tokens or similar hardening, and Docker secrets.
 
 ## License

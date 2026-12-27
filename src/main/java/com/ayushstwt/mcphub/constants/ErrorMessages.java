@@ -41,6 +41,7 @@ public enum ErrorMessages {
 	E030(HttpStatus.TOO_MANY_REQUESTS, "Too many approvals are pending"),
 	E031(HttpStatus.CONFLICT, "The run is not waiting for an approval"),
 	E032(HttpStatus.INTERNAL_SERVER_ERROR, "The state of the paused run is too large or cannot be read"),
+	E033(HttpStatus.SERVICE_UNAVAILABLE, "The numbers could not be calculated in time, please try a shorter date range"),
 	INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred");
 
 	private final HttpStatus httpStatus;
