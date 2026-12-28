@@ -11,6 +11,7 @@ import java.util.stream.Collectors;
 
 import com.ayushstwt.mcphub.constants.ErrorMessages;
 import com.ayushstwt.mcphub.constants.McpServerStatus;
+import com.ayushstwt.mcphub.constants.ToolResetReason;
 import com.ayushstwt.mcphub.constants.ToolRiskLevel;
 import com.ayushstwt.mcphub.dto.McpServerResponse;
 import com.ayushstwt.mcphub.dto.McpToolResponse;
@@ -74,7 +75,7 @@ public class McpRegistryStore {
 
 	/**
 	 * If the change affects the connection, the last check no longer counts. If it leads to another
-	 * address or uses another header, the tools have to be classified again.
+	 * address or uses another header, the tools have to be read and classified again.
 	 */
 	@Transactional
 	public McpServerResponse update(Long id, String name, String slug, Consumer<McpServer> connectionChange) {
@@ -93,11 +94,11 @@ public class McpRegistryStore {
 		}
 		List<McpTool> reset = List.of();
 		if (!destination.equals(destinationOf(server))) {
-			reset = tools.lockByServerId(id)
-				.stream()
-				.filter(tool -> tool.getRiskLevel() != ToolRiskLevel.UNCLASSIFIED)
-				.toList();
-			reset(server, reset, "its server's address or header changed");
+			List<McpTool> all = tools.lockByServerId(id);
+			// Nobody has read the tools at the new address yet, so they cannot be classified before a refresh.
+			all.forEach(tool -> tool.setDefinitionHash(null));
+			reset = all.stream().filter(tool -> tool.getRiskLevel() != ToolRiskLevel.UNCLASSIFIED).toList();
+			reset(server, reset, ToolResetReason.DESTINATION_CHANGED);
 		}
 		return toResponse(servers.saveAndFlush(server), reset);
 	}
@@ -118,9 +119,10 @@ public class McpRegistryStore {
 	 *
 	 * @param checked the server as it was when the check started; if it has changed since, the
 	 * result is refused
+	 * @param resetReason what to record for classified tools whose definition changed
 	 */
 	@Transactional
-	public McpServerResponse applyDiscovery(McpServer checked, DiscoveryResult result) {
+	public McpServerResponse applyDiscovery(McpServer checked, DiscoveryResult result, ToolResetReason resetReason) {
 		McpServer server = get(checked.getId());
 		if (server.getVersion() != checked.getVersion()) {
 			throw new ServiceException(ErrorMessages.E011);
@@ -130,29 +132,42 @@ public class McpRegistryStore {
 		server.setLastCheckedAt(now);
 		server.setLastError(result.problem() == null ? null : result.problem().getMessage());
 		server.setDiscoveryComplete(result.complete());
-		List<McpTool> reset = mergeTools(server, result, now);
+		List<McpTool> reset = mergeTools(server, result, now, resetReason);
 		return toResponse(servers.saveAndFlush(server), reset);
 	}
 
-	/** An UNCLASSIFIED tool is taken away from all agents. */
+	/**
+	 * An UNCLASSIFIED tool is taken away from all agents.
+	 *
+	 * @param reviewedHash the definition hash that came with the tool when it was read; if the tool
+	 * has another one by now, nothing is changed
+	 */
 	@Transactional
-	public McpToolResponse classify(Long toolId, ToolRiskLevel riskLevel) {
+	public McpToolResponse classify(Long toolId, ToolRiskLevel riskLevel, String reviewedHash) {
 		McpTool tool = tools.lockByIds(List.of(toolId))
 			.stream()
 			.filter(found -> found.getRemovedAt() == null)
 			.findFirst()
 			.orElseThrow(() -> new ResourceNotFoundException(ErrorMessages.E017, toolId));
+		if (!reviewedHash.equals(tool.getDefinitionHash())) {
+			throw new ServiceException(ErrorMessages.E035);
+		}
+		ToolRiskLevel before = tool.getRiskLevel();
 		tool.setRiskLevel(riskLevel);
+		tool.setResetAt(null);
+		tool.setResetReason(null);
 		tools.saveAndFlush(tool);
 		if (riskLevel == ToolRiskLevel.UNCLASSIFIED) {
 			agentTools.deleteByToolIds(List.of(toolId));
 		}
-		log.info("Tool {} of server {} was classified as {}", toolId, tool.getServer().getSlug(), riskLevel);
+		log.info("Tool {} of server {} was classified: {} -> {}", toolId, tool.getServer().getSlug(), before,
+				riskLevel);
 		return McpToolResponse.from(tool);
 	}
 
 	/** Returns the tools whose definition changed. */
-	private List<McpTool> mergeTools(McpServer server, DiscoveryResult result, Instant now) {
+	private List<McpTool> mergeTools(McpServer server, DiscoveryResult result, Instant now,
+			ToolResetReason resetReason) {
 		List<McpTool> changed = new ArrayList<>();
 		Map<String, McpTool> known = tools.lockByServerId(server.getId())
 			.stream()
@@ -170,7 +185,7 @@ public class McpRegistryStore {
 				tool.setDiscoveredAt(now);
 			}
 			if (!found.definitionHash().equals(tool.getDefinitionHash())) {
-				// A tool without a hash is either new or was found before hashes existed.
+				// Without a hash, the tool is new, its server has moved, or it was found before hashes existed.
 				if (tool.getDefinitionHash() != null || tool.getRiskLevel() != ToolRiskLevel.UNCLASSIFIED) {
 					changed.add(tool);
 				}
@@ -187,15 +202,21 @@ public class McpRegistryStore {
 		if (result.complete()) {
 			known.values().stream().filter(tool -> tool.getRemovedAt() == null).forEach(tool -> tool.setRemovedAt(now));
 		}
-		reset(server, changed, "its definition changed");
+		reset(server, changed, resetReason);
 		return changed;
 	}
 
-	private void reset(McpServer server, List<McpTool> changed, String reason) {
+	/** The reason is only recorded for tools that lose a level. The others had none to lose. */
+	private void reset(McpServer server, List<McpTool> changed, ToolResetReason reason) {
 		if (changed.isEmpty()) {
 			return;
 		}
-		changed.forEach(tool -> tool.setRiskLevel(ToolRiskLevel.UNCLASSIFIED));
+		Instant now = Instant.now();
+		changed.stream().filter(tool -> tool.getRiskLevel() != ToolRiskLevel.UNCLASSIFIED).forEach(tool -> {
+			tool.setRiskLevel(ToolRiskLevel.UNCLASSIFIED);
+			tool.setResetAt(now);
+			tool.setResetReason(reason);
+		});
 		tools.saveAllAndFlush(changed);
 		agentTools.deleteByToolIds(changed.stream().map(McpTool::getId).toList());
 		changed.forEach(tool -> log.info("Tool {} of server {} was reset to UNCLASSIFIED and detached: {}",

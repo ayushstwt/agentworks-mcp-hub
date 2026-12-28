@@ -43,6 +43,7 @@ public enum ErrorMessages {
 	E032(HttpStatus.INTERNAL_SERVER_ERROR, "The state of the paused run is too large or cannot be read"),
 	E033(HttpStatus.SERVICE_UNAVAILABLE, "The numbers could not be calculated in time, please try a shorter date range"),
 	E034(HttpStatus.SERVICE_UNAVAILABLE, "The retention preview could not be calculated in time, please retry later"),
+	E035(HttpStatus.CONFLICT, "The tool's definition is not the one that was reviewed, please read the tool again"),
 	INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred");
 
 	private final HttpStatus httpStatus;

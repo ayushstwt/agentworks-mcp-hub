@@ -120,9 +120,9 @@ public class McpServerController {
 
 	@Operation(summary = "Replace a server's settings",
 			description = "Without authSecret the stored one is kept, unless baseUrl, endpointPath or authHeaderName "
-					+ "change: then it is removed and the tools have to be classified again. Without authHeaderName "
-					+ "header and secret are removed. Does not connect: refresh the server afterwards if its connection "
-					+ "settings changed.")
+					+ "change: then it is removed, and the tools have to be classified again after a refresh. Without "
+					+ "authHeaderName header and secret are removed. Does not connect: refresh the server afterwards "
+					+ "if its connection settings changed.")
 	@PutMapping("/{id}")
 	public ResponseEntity<ApiResponse<McpServerResponse>> update(@PathVariable Long id,
 			@Valid @RequestBody UpdateMcpServerRequest request) {

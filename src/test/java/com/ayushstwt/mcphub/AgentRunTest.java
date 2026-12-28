@@ -334,6 +334,9 @@ class AgentRunTest {
 		assertThat(offeredTools(model.prompts().getFirst())).containsExactly(slug + ".add");
 		assertThat(remote.calls()).isEmpty();
 		assertThat(hub.riskOf(server, "wipe")).isEqualTo("UNCLASSIFIED");
+		assertThat(hub.tool(server, "wipe").get("resetReason").asString()).isEqualTo("DEFINITION_CHANGED_AT_RUN_START");
+		assertThat(hub.tool(server, "wipe").get("resetAt").isNull()).isFalse();
+		assertThat(hub.tool(server, "add").get("resetReason").isNull()).isTrue();
 		assertThat(hub.toolsOf(agent)).containsExactly(slug + ".add");
 	}
 

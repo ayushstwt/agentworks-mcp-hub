@@ -12,7 +12,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** The tools that are currently offered. */
+/** The tool catalog. */
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
@@ -23,20 +23,21 @@ public class McpToolService {
 	private final McpToolRepository tools;
 
 	@Transactional
-	public McpToolResponse classify(Long toolId, ToolRiskLevel riskLevel) {
-		return store.classify(toolId, riskLevel);
+	public McpToolResponse classify(Long toolId, ToolRiskLevel riskLevel, String reviewedHash) {
+		return store.classify(toolId, riskLevel, reviewedHash);
 	}
 
-	/** Both filters are optional. */
-	public Page<McpToolResponse> search(Long serverId, String nameContains, Pageable pageable) {
+	/** Server and name are optional. Tools that are no longer offered are only included on request. */
+	public Page<McpToolResponse> search(Long serverId, String nameContains, boolean includeRemoved,
+			Pageable pageable) {
 		String text = nameContains == null ? "" : nameContains.toLowerCase(Locale.ROOT);
 		String escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
-		return tools.search(serverId, "%" + escaped + "%", pageable).map(McpToolResponse::from);
+		return tools.search(serverId, "%" + escaped + "%", includeRemoved, pageable).map(McpToolResponse::from);
 	}
 
 	public Page<McpToolResponse> listByServer(Long serverId, Pageable pageable) {
 		store.get(serverId);
-		return search(serverId, null, pageable);
+		return search(serverId, null, false, pageable);
 	}
 
 }

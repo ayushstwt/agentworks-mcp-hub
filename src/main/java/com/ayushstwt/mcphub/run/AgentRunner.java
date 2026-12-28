@@ -16,6 +16,7 @@ import java.util.stream.Collectors;
 import com.ayushstwt.mcphub.config.McpHubProperties;
 import com.ayushstwt.mcphub.constants.ErrorMessages;
 import com.ayushstwt.mcphub.constants.RunStatus;
+import com.ayushstwt.mcphub.constants.ToolResetReason;
 import com.ayushstwt.mcphub.dto.AgentRunResponse;
 import com.ayushstwt.mcphub.entity.McpServer;
 import com.ayushstwt.mcphub.entity.McpTool;
@@ -424,7 +425,7 @@ public class AgentRunner {
 	/** Same as a refresh: resets the changed tools and takes them away from all agents. */
 	private void saveChanges(McpServer server, DiscoveryResult offered) {
 		try {
-			registry.applyDiscovery(server, offered);
+			registry.applyDiscovery(server, offered, ToolResetReason.DEFINITION_CHANGED_AT_RUN_START);
 		}
 		catch (BaseException | OptimisticLockingFailureException ex) {
 			// The server was changed or refreshed in the meantime. This run goes without the tools anyway.

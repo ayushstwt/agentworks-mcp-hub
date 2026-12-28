@@ -44,8 +44,14 @@ class AgentFixture {
 		return tool(serverId, name).get("riskLevel").asString();
 	}
 
+	/** Reads the tool and classifies it as it is now. */
 	HttpResponse<String> classify(long toolId, String level) {
-		return client.put("/api/v1/tools/" + toolId + "/risk", "{\"riskLevel\": \"" + level + "\"}");
+		return classify(toolId, level, hashOf(toolId));
+	}
+
+	HttpResponse<String> classify(long toolId, String level, String definitionHash) {
+		return client.put("/api/v1/tools/" + toolId + "/risk",
+				"{\"riskLevel\": \"" + level + "\", \"definitionHash\": \"" + definitionHash + "\"}");
 	}
 
 	long agent(String settings) {
@@ -147,7 +153,20 @@ class AgentFixture {
 			.toList();
 	}
 
-	private JsonNode tool(long serverId, String name) {
+	private String hashOf(long toolId) {
+		for (int page = 0;; page++) {
+			JsonNode tools = json(client.get("/api/v1/tools?includeRemoved=true&size=100&page=" + page));
+			for (JsonNode tool : tools.get("data")) {
+				if (tool.get("id").asLong() == toolId) {
+					return tool.get("definitionHash").asString();
+				}
+			}
+			assertThat(page + 1).as("tool " + toolId + " is on a later page")
+				.isLessThan(tools.at("/metadata/totalPages").asInt());
+		}
+	}
+
+	JsonNode tool(long serverId, String name) {
 		return json(client.get("/api/v1/tools?size=100&serverId=" + serverId)).get("data")
 			.valueStream()
 			.filter(tool -> tool.get("name").asString().equals(name))

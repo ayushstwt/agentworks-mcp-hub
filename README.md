@@ -102,14 +102,22 @@ demo MCP server. Run all commands in the same window, in the folder of this repo
    $tools | Format-Table id, name, riskLevel, description
    ```
 
-4. Classify the tools. `add` may run without asking, `send_email` needs an approval:
+4. Read what the tools say about themselves, then classify them. `add` may run without asking, `send_email` needs an
+   approval:
 
    ```powershell
    $add = $tools | Where-Object name -eq 'add'
    $mail = $tools | Where-Object name -eq 'send_email'
-   Invoke-RestMethod "$api/tools/$($add.id)/risk" -Method Put @json -Body '{"riskLevel": "SAFE"}'
-   Invoke-RestMethod "$api/tools/$($mail.id)/risk" -Method Put @json -Body '{"riskLevel": "SENSITIVE"}'
+   $add, $mail | Format-List qualifiedName, description, @{ n = 'schema'; e = { $_.inputSchema | ConvertTo-Json -Depth 9 } }
+
+   $body = @{ riskLevel = 'SAFE'; definitionHash = $add.definitionHash } | ConvertTo-Json
+   Invoke-RestMethod "$api/tools/$($add.id)/risk" -Method Put @json -Body $body
+   $body = @{ riskLevel = 'SENSITIVE'; definitionHash = $mail.definitionHash } | ConvertTo-Json
+   Invoke-RestMethod "$api/tools/$($mail.id)/risk" -Method Put @json -Body $body
    ```
+
+   The `definitionHash` says which definition you have read. If the server changed the tool in the meantime, the hub answers
+   409 (`E035`) and changes nothing, so that nobody classifies a definition unread. Read the tool again and decide again.
 
 5. Create an agent and give it the two tools:
 
@@ -191,8 +199,8 @@ For anything else, look at `docker compose -f compose.full.yaml logs app`.
 | `DELETE /api/v1/mcp-servers/{id}` | Admin | Delete the server, its tools and its stored secret |
 | `POST /api/v1/mcp-servers/{id}/refresh` | Admin | Read its tools again |
 | `GET /api/v1/mcp-servers/{id}/tools` | Admin | Tools of one server (`page`, `size`) |
-| `GET /api/v1/tools` | Admin | Tools of all servers (`serverId`, `name`, `page`, `size`) |
-| `PUT /api/v1/tools/{toolId}/risk` | Admin | Set the risk level of a tool |
+| `GET /api/v1/tools` | Admin | Tools of all servers (`serverId`, `name`, `includeRemoved`, `page`, `size`) |
+| `PUT /api/v1/tools/{toolId}/risk` | Admin | Set the [risk level](#risk-levels) of a tool: `riskLevel` and the `definitionHash` that was reviewed |
 | `POST /api/v1/agents` | Admin | Create an agent |
 | `GET /api/v1/agents` | Admin | List agents (`page`, `size`) |
 | `GET /api/v1/agents/{id}` | Admin | Get an agent |
@@ -212,6 +220,7 @@ For anything else, look at `docker compose -f compose.full.yaml logs app`.
 | `GET /api/v1/analytics/tools` | Admin | Per tool, most calls first (`from`, `to`, `limit`) |
 | `GET /api/v1/analytics/agents` | Admin | Per agent, most runs first (`from`, `to`, `limit`) |
 | `GET /api/v1/retention/preview` | Admin | What [retention](#retention) would delete now (`days`). Deletes nothing |
+| `GET /api/v1/limits` | Admin | The configured limits for messages, steps and date ranges, and the highest possible ones |
 | `GET /actuator/health` | Anyone | Whether the hub and its database are up |
 | `GET /swagger-ui.html`, `GET /v3/api-docs` | Anyone, if switched on | API documentation, off by default |
 
@@ -223,6 +232,8 @@ For anything else, look at `docker compose -f compose.full.yaml logs app`.
 - `discoveryComplete` is false if a limit, a timeout or an error kept the hub from reading all tools. Such a check adds
   and updates tools, but never removes any.
 - Only the Streamable HTTP transport and the MCP specification up to 2025-11-25 (`"protocol": "LEGACY"`) are supported.
+- `GET /api/v1/tools` leaves out tools that their server no longer offers. With `includeRemoved=true` it has them too, with the
+  time in `removedAt`. Tools of deleted servers are never listed.
 - `GET /api/v1/runs` also has the runs of deleted agents. `from` and `to` are the UTC days on which a run started, both
   included. Give both or neither; the range can have up to `MCPHUB_ANALYTICS_MAX_RANGE_DAYS` days. Without them you get the
   runs of all time.
@@ -264,6 +275,7 @@ Errors have the same shape as successful responses, with a stable `errorCode`:
 | `E032` | 500 | The state of the paused run is too large or cannot be read |
 | `E033` | 503 | An analytics query took longer than `MCPHUB_ANALYTICS_QUERY_TIMEOUT`. Try a shorter range |
 | `E034` | 503 | The retention preview took longer than `MCPHUB_ANALYTICS_QUERY_TIMEOUT`. Try again later |
+| `E035` | 409 | The tool's definition is not the one that was reviewed, or the server has to be refreshed first. Nothing was changed |
 | `INTERNAL_ERROR` | 500 | Unexpected error |
 
 Once a run has started, the answer is always 201. A later problem is in `errorCode` of the run, not in the HTTP status.
@@ -290,8 +302,28 @@ changes, the tool goes back to `UNCLASSIFIED` and is taken away from every agent
 - at the start of every run; the changed tool is withheld and appears in the trace as `DENIED`.
 
 The same happens to all tools of a server if its base URL, endpoint path or header name changes. A tool that is set back
-to `UNCLASSIFIED` is also taken away from all agents; changing between `SAFE` and `SENSITIVE` keeps it. After an upgrade
-from a version without risk levels, refresh each server once before you classify its tools.
+to `UNCLASSIFIED` is also taken away from all agents; changing between `SAFE` and `SENSITIVE` keeps it.
+
+When the hub takes a level away, it notes that in `resetAt` and `resetReason` of the tool until somebody classifies it again:
+`DEFINITION_CHANGED`, `DEFINITION_CHANGED_AT_RUN_START` or `DESTINATION_CHANGED`. Resets by versions without these fields are
+not known. `resetTools` also lists changed tools that had no level to lose.
+
+A classification only counts for the definition that was reviewed. Every tool comes with its hash as `definitionHash`, and
+`PUT /api/v1/tools/{toolId}/risk` requires it, for `UNCLASSIFIED` too. If the tool has another hash by now, the answer is 409 with
+`E035` and nothing is changed.
+
+- A tool can be without a hash: after a change of the server's address, or if it was found by a version without risk levels. It
+  gives `E035` until its server is refreshed.
+- **Show the tool to a person before you send its hash.** A script that reads the hash and sends it right back defeats the purpose,
+  and the hub cannot detect that.
+- The hash proves that the definition is unchanged, not that all of it was seen. The API does not show the behaviour hints yet,
+  nor the end of a description that was cut (`descriptionTruncated`).
+- The title is not part of the hash, on purpose. Admins see it, but models never do, and adding it would reset every tool on
+  upgrade. A new title alone is therefore not noticed.
+
+**Upgrading:** `definitionHash` is a breaking change for clients that classify tools. They get `E005` until they send it. This
+includes the [web UI](https://github.com/ayushstwt/agentworks-mcp-hub-web): upgrade the hub first and the UI right after. In
+between, the UI cannot classify tools.
 
 ### Runs
 
@@ -602,8 +634,9 @@ These differ or only exist with `compose.full.yaml`:
 ## Design decisions
 
 **Risk levels and rug pulls.** Nothing can be used until a person has classified it, so a new tool is never available by
-accident. The hub remembers a hash of what was classified. If a server changes the definition later, the tool falls back to
-`UNCLASSIFIED` and disappears from all agents. See [Risk levels](#risk-levels).
+accident. The hub remembers a hash of what was classified. Whoever classifies a tool has to send the hash of what they read, so
+a change in between is refused. If a server changes the definition later, the tool falls back to `UNCLASSIFIED` and
+disappears from all agents. See [Risk levels](#risk-levels).
 
 **An approval gate with two layers.** Before anything of a model's reply is executed, the hub looks for calls that need an
 approval, and pauses the whole run if there is one. Right before each call, a second check demands a permit for exactly this

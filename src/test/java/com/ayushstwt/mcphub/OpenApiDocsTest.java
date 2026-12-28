@@ -50,7 +50,7 @@ class OpenApiDocsTest {
 				"/api/v1/agents/{id}/runs", "/api/v1/runs", "/api/v1/runs/{runId}", "/api/v1/runs/{runId}/cancel",
 				"/api/v1/approvals", "/api/v1/approvals/{id}", "/api/v1/approvals/{id}/decision",
 				"/api/v1/analytics/summary", "/api/v1/analytics/daily", "/api/v1/analytics/tools",
-				"/api/v1/analytics/agents", "/api/v1/retention/preview");
+				"/api/v1/analytics/agents", "/api/v1/retention/preview", "/api/v1/limits");
 		for (String example : List.of("/paths/~1api~1v1~1agents/post/responses/201",
 				"/paths/~1api~1v1~1agents~1{id}~1tools/put/responses/409",
 				"/paths/~1api~1v1~1agents~1{id}~1runs/post/responses/201",
@@ -64,7 +64,9 @@ class OpenApiDocsTest {
 				"/paths/~1api~1v1~1analytics~1tools/get/responses/200",
 				"/paths/~1api~1v1~1analytics~1agents/get/responses/200",
 				"/paths/~1api~1v1~1retention~1preview/get/responses/200",
-				"/paths/~1api~1v1~1tools~1{toolId}~1risk/put/responses/200")) {
+				"/paths/~1api~1v1~1limits/get/responses/200",
+				"/paths/~1api~1v1~1tools~1{toolId}~1risk/put/responses/200",
+				"/paths/~1api~1v1~1tools~1{toolId}~1risk/put/responses/409")) {
 			assertThat(docs.at(example).toString()).as(example).containsAnyOf("\"example\":{\"status\"", "\"value\":{\"status\"");
 		}
 		assertThat(docs.at("/paths/~1api~1v1~1mcp-servers/post/responses/201").toString()).contains("example");
@@ -81,7 +83,9 @@ class OpenApiDocsTest {
 			AgentResponse            | description model maxSteps | none
 			AgentTool                | none | none
 			McpServerResponse        | authHeaderName lastCheckedAt lastError | resetTools
-			McpToolResponse          | title description | none
+			McpToolResponse          | title description definitionHash removedAt resetAt resetReason | none
+			LimitsResponse           | none | none
+			Limit                    | none | none
 			RetentionPreviewResponse | cutoff oldestRunStartedAt | none
 			AnalyticsSummaryResponse | successRate averageDurationMs p95DurationMs averageSteps dataAvailableFrom | none
 			ApprovalSummary          | medianWaitMs p95WaitMs | none
@@ -111,6 +115,18 @@ class OpenApiDocsTest {
 	void requestsOnlyRequireWhatClientsHaveToSend() {
 		assertThat(docs().at("/components/schemas/ApprovalDecisionRequest/required")).hasSize(1);
 		assertThat(docs().at("/components/schemas/AgentRequest/required")).hasSize(3);
+		JsonNode risk = docs().at("/components/schemas/ToolRiskRequest");
+		assertThat(risk.get("required").valueStream().map(JsonNode::asString)).containsExactlyInAnyOrder("riskLevel",
+				"definitionHash");
+		assertThat(risk.at("/properties/definitionHash/pattern").asString()).isEqualTo("[0-9a-f]{64}");
+	}
+
+	@Test
+	void theRiskEndpointDocumentsTheConflict() {
+		JsonNode conflict = docs().at("/paths/~1api~1v1~1tools~1{toolId}~1risk/put/responses/409");
+
+		assertThat(conflict.get("description").asString()).contains("E035");
+		assertThat(conflict.toString()).contains("\"errorCode\":\"E035\"");
 	}
 
 	@Test
@@ -136,6 +152,7 @@ class OpenApiDocsTest {
 			for (String[] call : new String[][] { { "/api/v1/runs", "" }, { "/api/v1/runs/{runId}", "9005" },
 					{ "/api/v1/runs/{runId}", "9013" }, { "/api/v1/agents", "" }, { "/api/v1/agents/{id}", "9001" },
 					{ "/api/v1/agents/{id}/runs", "9001" }, { "/api/v1/approvals", "" }, { "/api/v1/tools", "" },
+					{ "/api/v1/tools", "?includeRemoved=true" }, { "/api/v1/limits", "" },
 					{ "/api/v1/mcp-servers", "" }, { "/api/v1/mcp-servers/{id}", "9001" },
 					{ "/api/v1/analytics/summary", week }, { "/api/v1/analytics/summary", "" },
 					{ "/api/v1/analytics/daily", week }, { "/api/v1/analytics/tools", week },

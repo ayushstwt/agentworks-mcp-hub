@@ -6,6 +6,7 @@ import java.util.Objects;
 import com.ayushstwt.mcphub.constants.ErrorMessages;
 import com.ayushstwt.mcphub.constants.McpProtocol;
 import com.ayushstwt.mcphub.constants.McpTransportType;
+import com.ayushstwt.mcphub.constants.ToolResetReason;
 import com.ayushstwt.mcphub.dto.CreateMcpServerRequest;
 import com.ayushstwt.mcphub.dto.McpServerResponse;
 import com.ayushstwt.mcphub.dto.UpdateMcpServerRequest;
@@ -60,7 +61,7 @@ public class McpServerService {
 		catch (DataIntegrityViolationException ex) {
 			throw new ResourceAlreadyExistException(ErrorMessages.E003);
 		}
-		return store.applyDiscovery(saved, connector.discover(saved));
+		return store.applyDiscovery(saved, connector.discover(saved), ToolResetReason.DEFINITION_CHANGED);
 	}
 
 	public McpServerResponse get(Long id) {
@@ -90,7 +91,7 @@ public class McpServerService {
 
 	public McpServerResponse refresh(Long id) {
 		McpServer server = store.get(id);
-		return store.applyDiscovery(server, connector.discover(server));
+		return store.applyDiscovery(server, connector.discover(server), ToolResetReason.DEFINITION_CHANGED);
 	}
 
 	private Settings validate(String baseUrl, String endpointPath, McpTransportType transport, McpProtocol protocol,

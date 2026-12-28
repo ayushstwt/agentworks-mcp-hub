@@ -55,20 +55,23 @@ public interface McpToolRepository extends JpaRepository<McpTool, Long> {
 			""")
 	List<ToolCount> countOffered(Collection<Long> serverIds);
 
-	/** @param namePattern lowercase LIKE pattern with backslash as the escape character */
+	/**
+	 * @param namePattern lowercase LIKE pattern with backslash as the escape character
+	 * @param includeRemoved whether to also return tools that their server no longer offers
+	 */
 	@Query(value = """
 			select t from McpTool t join fetch t.server s
-			where t.removedAt is null
+			where (:includeRemoved = true or t.removedAt is null)
 			and (:serverId is null or s.id = :serverId)
 			and lower(t.name) like :namePattern escape '\\'
 			order by s.slug, t.name, t.id
 			""", countQuery = """
 			select count(t) from McpTool t
-			where t.removedAt is null
+			where (:includeRemoved = true or t.removedAt is null)
 			and (:serverId is null or t.server.id = :serverId)
 			and lower(t.name) like :namePattern escape '\\'
 			""")
-	Page<McpTool> search(Long serverId, String namePattern, Pageable pageable);
+	Page<McpTool> search(Long serverId, String namePattern, boolean includeRemoved, Pageable pageable);
 
 	@Modifying
 	@Query("update McpTool t set t.deleted = true, t.updatedOn = :now where t.server.id = :serverId")

@@ -85,7 +85,7 @@ class AgentApiTest {
 		assertError(client.post(AGENTS,
 				agentJson(uniqueSlug("a"), "").replace("You are a test agent.", "x".repeat(8001))), 400, "E005");
 		assertError(client.put(AGENTS + "/999999/tools", "{\"toolIds\": []}"), 404, "E015");
-		assertError(client.put("/api/v1/tools/999999/risk", "{\"riskLevel\": \"SAFE\"}"), 404, "E017");
+		assertError(hub.classify(999999, "SAFE", "0".repeat(64)), 404, "E017");
 		assertError(client.put("/api/v1/tools/999999/risk", "{\"riskLevel\": \"HARMLESS\"}"), 400, "E006");
 		assertError(client.put("/api/v1/tools/999999/risk", "{}"), 400, "E005");
 	}
@@ -93,7 +93,7 @@ class AgentApiTest {
 	@Test
 	void everythingNeedsTheAdminKey() {
 		for (String path : List.of(AGENTS, AGENTS + "/1", AGENTS + "/1/runs", "/api/v1/runs/1", "/api/v1/approvals",
-				"/api/v1/approvals/1")) {
+				"/api/v1/approvals/1", "/api/v1/tools", "/api/v1/limits")) {
 			assertThat(client.send("GET", path, null, null).statusCode()).as(path).isEqualTo(401);
 		}
 		assertThat(client.send("POST", AGENTS + "/1/runs", "{\"message\": \"x\"}", null).statusCode()).isEqualTo(401);

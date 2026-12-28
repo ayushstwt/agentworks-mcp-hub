@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.regex.Pattern;
 
+import com.ayushstwt.mcphub.constants.ToolResetReason;
 import com.ayushstwt.mcphub.constants.ToolRiskLevel;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -63,9 +64,18 @@ public class McpTool extends BaseEntity {
 	@Column(name = "risk_level", nullable = false, length = 16)
 	private ToolRiskLevel riskLevel = ToolRiskLevel.UNCLASSIFIED;
 
-	/** Null for tools found by an earlier version, until their server is refreshed. */
+	/** Null for tools found by an earlier version or at another address, until their server is refreshed. */
 	@Column(name = "definition_hash", length = 64)
 	private String definitionHash;
+
+	/** When the hub took the risk level away, or null if it never did or the tool was classified since. */
+	@Column(name = "reset_at")
+	private Instant resetAt;
+
+	/** Null exactly if {@link #resetAt} is null. */
+	@Enumerated(EnumType.STRING)
+	@Column(name = "reset_reason", length = 40)
+	private ToolResetReason resetReason;
 
 	/** Unique, because slugs are unique and contain no dots. Needs the server to be loaded. */
 	public String getQualifiedName() {

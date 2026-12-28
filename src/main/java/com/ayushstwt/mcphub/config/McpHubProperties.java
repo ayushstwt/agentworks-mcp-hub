@@ -73,16 +73,20 @@ public record McpHubProperties(
 	 * @param sweepInterval how often such runs are looked for
 	 */
 	public record Runs(
-			@Min(1) @Max(25) @DefaultValue("8") int maxSteps,
+			@Min(1) @Max(Runs.MAX_STEPS_CEILING) @DefaultValue("8") int maxSteps,
 			@Min(1) @Max(200) @DefaultValue("50") int maxToolCalls,
 			@NotNull @DurationMin(millis = 1) @DurationMax(minutes = 10) @DefaultValue("120s") Duration timeout,
 			@Min(1) @Max(32) @DefaultValue("4") int maxConcurrent,
 			@Min(1) @Max(100_000) @DefaultValue("8000") int maxToolResultChars,
-			@Min(1) @Max(32_000) @DefaultValue("8000") int maxMessageChars,
+			@Min(1) @Max(Runs.MAX_MESSAGE_CHARS_CEILING) @DefaultValue("8000") int maxMessageChars,
 			@DefaultValue("true") boolean storeContent,
 			@NotNull @DefaultValue("15m") Duration staleAfter,
 			@NotNull @DurationMin(millis = 1) @DurationMax(minutes = 5) @DefaultValue("30s") Duration toolTimeout,
 			@NotNull @DurationMin(millis = 100) @DefaultValue("1m") Duration sweepInterval) {
+
+		public static final int MAX_STEPS_CEILING = 25;
+
+		public static final int MAX_MESSAGE_CHARS_CEILING = 32_000;
 
 		@AssertTrue(message = "must be longer than the run timeout")
 		public boolean isStaleAfterLongerThanTimeout() {
@@ -115,8 +119,11 @@ public record McpHubProperties(
 	 * @param queryTimeout time for one database query; a request can need a few
 	 */
 	public record Analytics(
-			@Min(1) @Max(366) @DefaultValue("90") int maxRangeDays,
+			@Min(1) @Max(Analytics.MAX_RANGE_DAYS_CEILING) @DefaultValue("90") int maxRangeDays,
 			@NotNull @DurationMin(millis = 1) @DurationMax(minutes = 5) @DefaultValue("10s") Duration queryTimeout) {
+
+		public static final int MAX_RANGE_DAYS_CEILING = 366;
+
 	}
 
 	/**

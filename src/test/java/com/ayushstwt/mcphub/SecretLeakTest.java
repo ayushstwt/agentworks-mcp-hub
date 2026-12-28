@@ -102,7 +102,8 @@ class SecretLeakTest {
 			client.get(path);
 			client.get(SERVERS + "?size=100");
 			client.get(path + "/tools");
-			client.get("/api/v1/tools?size=100");
+			client.get("/api/v1/tools?size=100&includeRemoved=true");
+			client.get("/api/v1/limits");
 
 			assertThat(remote.requests()).extracting(Request::authorization).contains(SECRET);
 			assertNoSecrets(client, output);
