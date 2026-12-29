@@ -25,6 +25,17 @@ jobs:
           distribution: temurin
           java-version: '21'
           cache: maven
+      # The wrapper itself does not retry. After this step both test steps use the installed Maven.
+      - name: Install Maven through the wrapper
+        run: |
+          for attempt in 1 2 3; do
+            if timeout 120 sh ./mvnw --version; then exit 0; fi
+            echo "::warning::Maven wrapper attempt $attempt of 3 failed"
+            if [ "$attempt" -lt 3 ]; then sleep $((attempt * 10)); fi
+          done
+          # Otherwise setup-java would cache the empty directory that the wrapper leaves behind.
+          rm -rf ~/.m2/wrapper/dists
+          exit 1
       - name: Test the hub
         run: sh ./mvnw -B --no-transfer-progress clean verify
       - name: Test the demo MCP server
@@ -45,6 +56,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check the Maven versions
+        run: sh .github/scripts/check-maven-version.sh
       - name: Check compose.full.yaml
         run: sh .github/scripts/check-compose.sh
       - name: Build the images
