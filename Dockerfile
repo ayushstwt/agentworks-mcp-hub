@@ -1,15 +1,16 @@
 # syntax=docker/dockerfile:1
 
-FROM eclipse-temurin:21.0.13.1_2-jdk-noble AS build
+# The Maven image already contains Maven. The wrapper would download it on every build, without a retry.
+# Keep the version equal to .mvn/wrapper/maven-wrapper.properties.
+FROM maven:3.10.2-eclipse-temurin-21 AS build
 WORKDIR /build
 
 # Dependencies change rarely, so they get a layer of their own.
-COPY mvnw pom.xml ./
-COPY .mvn .mvn
-RUN sh ./mvnw -B -q dependency:go-offline
+COPY pom.xml ./
+RUN mvn -B -q dependency:go-offline
 
 COPY src/main src/main
-RUN sh ./mvnw -B -q package -Dmaven.test.skip=true \
+RUN mvn -B -q package -Dmaven.test.skip=true \
 	&& cp target/mcp-hub-*.jar app.jar \
 	&& java -Djarmode=tools -jar app.jar extract --layers --destination extracted
 
